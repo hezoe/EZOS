@@ -265,6 +265,23 @@ code { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-siz
   -webkit-user-select: text; user-select: text; -webkit-touch-callout: default;
 }
 
+/* コマンドのコピー( >_ ボタンとオーバーレイ)。Claude の応答原文のコードブロックを一覧し
+   1クリックで原文のままコピーする(画面コピーの改行・空白混ざり対策) */
+.tw-keyrow button.cb-btn svg { width: 17px; height: 17px; display: block; }
+.cb-modal .ez-modal-body { flex-direction: column; overflow: auto; padding: 8px 14px; }
+.cb-item { flex: none; border: 1px solid var(--line); border-radius: 8px; margin: 6px 0; overflow: hidden; background: var(--panel); }
+.cb-meta { display: flex; align-items: center; gap: 8px; padding: 5px 10px; border-bottom: 1px solid var(--line); }
+.cb-meta .spacer { flex: 1; }
+.cb-lang { font-size: 11px; color: var(--accent); border: 1px solid var(--accent); border-radius: 9px; padding: 0 8px; }
+.cb-time { font-size: 11px; color: var(--dim); }
+.cb-copy { font-size: 12px; padding: 3px 14px; }
+.cb-pre {
+  margin: 0; padding: 8px 12px; max-height: 180px; overflow: auto;
+  font-family: ui-monospace, "Cascadia Code", Consolas, "Courier New", monospace;
+  font-size: 12.5px; line-height: 1.5; color: var(--text); background: var(--bg);
+  white-space: pre; -webkit-user-select: text; user-select: text;
+}
+
 /* 高さ変更ハンドル */
 .tw-resize { flex: none; height: 7px; cursor: ns-resize; background: var(--panel); }
 .tw-resize::after {

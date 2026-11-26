@@ -17,6 +17,7 @@ import { ROOT, readJson, writeJson, removeJson, loadConfig } from './lib/store.j
 import { runClaude } from './lib/claude.js';
 import { createTermServer } from './lib/term.js';
 import { getStates, sendKey, getTitles, getCwd, createSession } from './lib/termstate.js';
+import { getCodeBlocks } from './lib/codeblocks.js';
 import { listTerminals, addTerminal, removeTerminal } from './lib/terminals.js';
 import { checkUpdate, startUpdate, updateStatus } from './lib/update.js';
 import { HOME, hasCommand } from './lib/env.js';
@@ -826,6 +827,18 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/term/cwd' && req.method === 'GET') {
       const cwd = await getCwd(url.searchParams.get('sid'));
       sendJson(res, 200, { cwd: cwd || null });
+      return;
+    }
+
+    // 指定ターミナルで Claude が最近表示したコードブロック(コマンド)一覧。
+    // 端末画面は折返し・字下げ入りで原文を復元できないため、セッション記録から原文を返す
+    // (詳細は lib/codeblocks.js)。UI = term.js の >_ ボタン。
+    if (p === '/api/term/codeblocks' && req.method === 'GET') {
+      try {
+        sendJson(res, 200, { blocks: await getCodeBlocks(url.searchParams.get('sid')) });
+      } catch (e) {
+        sendJson(res, 500, { error: e.message });
+      }
       return;
     }
 

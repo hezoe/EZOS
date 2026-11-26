@@ -6,7 +6,7 @@
 'use strict';
 
 (() => {
-  console.info('[EZOS] term.js build: tabs(dynamic+, state-dot, pulldown, touch-scroll-fix, vv-pin, keyrow-reorder+wrap, switch-next-to-esc, ctrl-end, actions-stack-when-wrapped, ctrl-keys-no-focus, mobile-no-brand, wrap-hysteresis, git-buttons-submit, send-after-down, shift-tab, sanitize, file-upload, web-links, goto-terminal, file-links-to-editor, local-selection, mic-next-to-switch, prompt-btns-no-kbd, keyrow-no-kbd, mic-to-terminal-when-off, resilient-net, mic-stream-to-terminal, confirm-alarm-pon, idle-alarm+blue-dot, freeform-letter-choices, dynamic-favicon, idle-pop-sound, robust-running+idle-debounce, dot-spinner-fix, scrolled-state-hold, armpop-strict, write-coalesce)(2026-09-23)'); // 版確認用
+  console.info('[EZOS] term.js build: tabs(dynamic+, state-dot, pulldown, touch-scroll-fix, vv-pin, keyrow-reorder+wrap, switch-next-to-esc, ctrl-end, actions-stack-when-wrapped, ctrl-keys-no-focus, mobile-no-brand, wrap-hysteresis, git-buttons-submit, send-after-down, shift-tab, sanitize, file-upload, web-links, goto-terminal, file-links-to-editor, local-selection, mic-next-to-switch, prompt-btns-no-kbd, keyrow-no-kbd, mic-to-terminal-when-off, resilient-net, mic-stream-to-terminal, confirm-alarm-pon, idle-alarm+blue-dot, freeform-letter-choices, dynamic-favicon, idle-pop-sound, robust-running+idle-debounce, dot-spinner-fix, scrolled-state-hold, armpop-strict, write-coalesce, cmd-copy)(2026-11-26)'); // 版確認用
   const isMobile = window.EZ.view === 'mobile';
   const t = (k, v) => (window.EZ && window.EZ.t ? window.EZ.t(k, v) : k); // i18n(i18n.jsが提供)
   const ACTIVE_KEY = 'ez_active_sid'; // 閲覧中タブ(このブラウザ限定の表示都合)
@@ -557,6 +557,64 @@
     pre.scrollTop = pre.scrollHeight; // 最新(末尾)を表示
   }
 
+  /* ---- コマンドのコピー( >_ ボタン) ----
+     Claude Code は代替画面の TUI で折返し・字下げを自前描画するため、端末画面からの
+     コピーでは改行・空白が混ざり、PowerShell 等へ貼ると失敗する。そこでサーバー経由で
+     セッション記録(原文)からコードブロックを取り出し、1クリックで原文のままコピーする。 */
+  async function openCmdCopy(tab) {
+    let blocks = [];
+    try {
+      const r = await fetch(`/api/term/codeblocks?sid=${encodeURIComponent(tab.sid)}`);
+      if (r.ok) blocks = (await r.json()).blocks || [];
+    } catch { /* 空のまま下の案内表示に任せる */ }
+    const wrap = document.createElement('div');
+    wrap.className = 'ez-overlay';
+    const modal = document.createElement('div');
+    modal.className = 'ez-modal wide cb-modal';
+    const head = document.createElement('div');
+    head.className = 'ez-modal-head';
+    const h = document.createElement('h2'); h.textContent = t('term.cmdTitle');
+    const x = document.createElement('button');
+    x.className = 'ez-modal-x'; x.textContent = '✕'; x.setAttribute('aria-label', t('common.close'));
+    head.append(h, x);
+    const body = document.createElement('div');
+    body.className = 'ez-modal-body cb-body';
+    if (!blocks.length) {
+      const empty = document.createElement('div');
+      empty.className = 'tw-sel-hint'; empty.textContent = t('term.cmdEmpty');
+      body.appendChild(empty);
+    }
+    for (const blk of blocks) {
+      const item = document.createElement('div'); item.className = 'cb-item';
+      const meta = document.createElement('div'); meta.className = 'cb-meta';
+      if (blk.lang) { const lg = document.createElement('span'); lg.className = 'cb-lang'; lg.textContent = blk.lang; meta.appendChild(lg); }
+      if (blk.ts) {
+        const tm = document.createElement('span'); tm.className = 'cb-time';
+        try { tm.textContent = new Date(blk.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); } catch { /* noop */ }
+        meta.appendChild(tm);
+      }
+      const sp = document.createElement('span'); sp.className = 'spacer'; meta.appendChild(sp);
+      const cp = document.createElement('button'); cp.className = 'btn cb-copy'; cp.textContent = t('term.cmdCopyBtn');
+      cp.addEventListener('click', () => {
+        copyText(blk.text);
+        cp.textContent = t('term.copied');
+        setTimeout(() => { cp.textContent = t('term.cmdCopyBtn'); }, 1500);
+      });
+      meta.appendChild(cp);
+      const pre = document.createElement('pre'); pre.className = 'cb-pre'; pre.textContent = blk.text;
+      item.append(meta, pre);
+      body.appendChild(item);
+    }
+    modal.append(head, body);
+    wrap.appendChild(modal);
+    const close = () => { wrap.remove(); document.removeEventListener('keydown', onEsc); };
+    function onEsc(ev) { if (ev.key === 'Escape') close(); }
+    x.addEventListener('click', close);
+    wrap.addEventListener('mousedown', (e) => { if (e.target === wrap) close(); });
+    document.addEventListener('keydown', onEsc);
+    document.body.appendChild(wrap);
+  }
+
   /* ---- 音声入力(Web Speech API)。マイクボタンで開始/停止し、認識結果を入力欄へ ---- */
   function setupMic(tab, btn) {
     const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -874,6 +932,16 @@
     selBtn.className = 'selkey'; selBtn.textContent = '📋'; selBtn.title = t('term.selectCopy');
     selBtn.addEventListener('click', () => openTermSelect(tab));
     keyrow.appendChild(selBtn);
+
+    // コマンドのコピー( >_ ): 📋(画面テキスト)とは別物と分かるよう、コンソール窓のアイコンにする。
+    const cmdBtn = document.createElement('button');
+    cmdBtn.className = 'selkey cb-btn'; cmdBtn.title = t('term.cmdCopy');
+    cmdBtn.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">'
+      + '<rect x="2.2" y="4" width="19.6" height="16" rx="2.6" fill="none" stroke="currentColor" stroke-width="1.8"/>'
+      + '<path d="M6.3 9.4 9.9 12.4 6.3 15.4" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>'
+      + '<path d="M12.4 15.6h5.3" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>';
+    cmdBtn.addEventListener('click', () => openCmdCopy(tab));
+    keyrow.appendChild(cmdBtn);
 
     // 入力欄下の丸ボタン生成ヘルパ(マイクもこれで作り、スマホではキー行へ置く)
     const mkIb = (label, title, cls) => {

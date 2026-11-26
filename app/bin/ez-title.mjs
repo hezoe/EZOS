@@ -48,6 +48,19 @@ function main() {
   let ev = {}; try { ev = JSON.parse(readStdin() || '{}'); } catch { /* noop */ }
   const session = tmuxSession();
   if (!session.startsWith('ez_')) return;                 // EZOS のターミナルのみ対象
+
+  // コマンドコピー(term.js の >_ ボタン)用: この端末が今使っている Claude セッション記録
+  // (transcript JSONL)の場所をサイドチャネルに控える。コードブロックの原文はここから取る
+  // (端末画面は Claude Code 側の折返し・字下げ入りで原文を復元できない)。
+  // ラベル要約(下)が失敗しても必ず書けるよう、先に独立して書く。読む側= lib/codeblocks.js。
+  if (ev.transcript_path) {
+    try {
+      const tdir = path.join(__dirname, '..', 'data', 'transcripts');
+      fs.mkdirSync(tdir, { recursive: true });
+      fs.writeFileSync(path.join(tdir, `${session}.json`),
+        JSON.stringify({ path: String(ev.transcript_path), sessionId: ev.session_id || null, ts: Date.now() }));
+    } catch { /* noop */ }
+  }
   const prompt = String(ev.prompt || '').replace(/\s+/g, ' ').trim();
   const ctx = recentContext(ev.transcript_path || '');
   const material = [ctx, prompt ? `ユーザ(最新): ${prompt.slice(0, 400)}` : ''].filter(Boolean).join('\n');

@@ -1,6 +1,21 @@
 {
-  "current": "1.1.24",
+  "current": "1.1.25",
   "releases": [
+    {
+      "version": "1.1.25",
+      "date": "2026-11-26",
+      "notes": {
+        "ja": [
+          "コマンドのコピー: キー行の >_ ボタンで、Claude が応答で示したコマンド・コードブロックを一覧から原文のまま1クリックでコピー(画面コピーの改行・空白混ざり対策。画面から流れた分も拾える)"
+        ],
+        "en": [
+          "Command copy: the new >_ button in the key row lists commands/code blocks from Claude's replies and copies each one verbatim in one click (avoids broken line-wrap copies; also finds blocks scrolled off screen)"
+        ],
+        "he": [
+          "העתקת פקודות: כפתור >_ חדש בשורת המקשים מציג פקודות ובלוקי קוד מתשובות Claude ומעתיק כל אחד כלשונו בלחיצה אחת (מונע העתקות משובשות משבירת שורות; מוצא גם בלוקים שנגללו מהמסך)"
+        ]
+      }
+    },
     {
       "version": "1.1.24",
       "date": "2026-11-26",
