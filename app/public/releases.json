@@ -1,6 +1,21 @@
 {
-  "current": "1.1.23",
+  "current": "1.1.24",
   "releases": [
+    {
+      "version": "1.1.24",
+      "date": "2026-11-26",
+      "notes": {
+        "ja": [
+          "secguard(侵入の見張り)と secwatch(脆弱性の見張り)を別のホスト(JP1 など)でも動かせるように(/etc/secguard.site.json と SECWATCH_* 環境変数で対象・記録・通知先を差し替え)"
+        ],
+        "en": [
+          "secguard (intrusion watch) and secwatch (vulnerability watch) can now run on other hosts (e.g. JP1) via /etc/secguard.site.json and SECWATCH_* environment variables"
+        ],
+        "he": [
+          "secguard (ניטור חדירות) ו-secwatch (ניטור פגיעויות) יכולים כעת לרוץ גם על מארחים אחרים (למשל JP1) דרך /etc/secguard.site.json ומשתני סביבה SECWATCH_*"
+        ]
+      }
+    },
     {
       "version": "1.1.23",
       "date": "2026-11-20",

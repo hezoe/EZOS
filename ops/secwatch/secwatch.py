@@ -19,6 +19,11 @@
     5. 高・重大が新たに出たら Claude Code を無人で起動(CLAUDE_INVESTIGATE=1)、影響と対策を調査させて
        結果を報告書と通知に載せる(読み取りだけのツールに限定。対策の適用はしない=人が判断)
   使い方: secwatch.py [--dry](通知・apt・Claude を行わない) [--no-claude] [--refresh-receiver]
+
+  別のホストの見張り(2026-11-20・JP1): 環境変数で VPS 向けの照合を外し、別の状態・報告・通知先で 2 つ目を動かす。
+    SECWATCH_LABEL=JP1  SECWATCH_DEBIAN=0(VPS の debsecan・自動 apt・配布元を見ない)  SECWATCH_PIP=0
+    SECWATCH_RECEIVERS=  SECWATCH_ALPINE_CONTAINERS=  SECWATCH_NPM_LOCKS=<その host のアプリの lock>
+    SECWATCH_UBUNTU_REMOTE="jp1|Ubuntu:24.04:LTS"(ssh で dpkg の一覧を取り OSV の Ubuntu で照合。更新は相手の無人更新が行う)
 """
 import json
 import os
@@ -38,6 +43,13 @@ AUTO_APT = os.environ.get("SECWATCH_AUTO_APT", "1") == "1"
 CLAUDE_INVESTIGATE = os.environ.get("SECWATCH_CLAUDE", "1") == "1"
 CLAUDE_CWD = os.environ.get("SECWATCH_CLAUDE_CWD", "/home/debian/workspace")
 CLAUDE_BIN = os.environ.get("SECWATCH_CLAUDE_BIN", os.path.expanduser("~/.local/bin/claude"))
+LABEL = os.environ.get("SECWATCH_LABEL", "VPS")
+CHECK_DEBIAN = os.environ.get("SECWATCH_DEBIAN", "1") == "1"
+CHECK_PIP = os.environ.get("SECWATCH_PIP", "1") == "1"
+UBUNTU_REMOTE = os.environ.get("SECWATCH_UBUNTU_REMOTE", "")
+# 照合しないソース名(正規表現)。既定: カーネル(既知 2000 件超・無人更新+自動再起動で直る・新着が毎週出て通知が埋もれる)と
+# Ubuntu 以外の配布元のもの(nodesource の nodejs・cloudsmith の caddy は Ubuntu の版と比べると誤報になる。Node は専用フィードで見る)
+UBUNTU_EXCLUDE = re.compile(os.environ.get("SECWATCH_UBUNTU_EXCLUDE", r"linux(-.*)?|nodejs|caddy"))
 RECEIVER_UNITS = os.environ.get("SECWATCH_RECEIVERS", "feeldscope-49f8e9 takikawa-01 feeldscope-201c5e feeldscope-1c9429 feeldscope-31aeee feeldscope-31aed9").split()
 RECEIVER_SUITE = os.environ.get("SECWATCH_RECEIVER_SUITE", "bullseye")
 VPS_SUITE = os.environ.get("SECWATCH_VPS_SUITE", "bookworm")
@@ -292,11 +304,38 @@ def npm_inventory():
 
 
 def pip_inventory():
+    if not CHECK_PIP:
+        return []
     try:
         out = subprocess.run(["pip3", "list", "--user", "--format=json"], capture_output=True, text=True, timeout=60).stdout
         return [("pip:user", "PyPI", p["name"], p["version"]) for p in json.loads(out)]
     except Exception:
         return []
+
+
+def ubuntu_remote_inventory():
+    """別のホスト(Ubuntu)の dpkg の一覧を ssh で取り、OSV の Ubuntu で照合する部品の一覧にする(ソース名と版)。"""
+    if not UBUNTU_REMOTE:
+        return []
+    host, _, eco = UBUNTU_REMOTE.partition("|")
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", host):
+        log(f"ubuntu remote: 不正な host {host!r}")
+        return []
+    try:
+        out = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", host,
+                              "dpkg-query -W -f='${source:Package}\\t${source:Version}\\n'"],
+                             capture_output=True, text=True, timeout=120).stdout
+    except Exception as e:
+        log(f"ubuntu remote {host}: {e}")
+        return []
+    q = set()
+    for line in out.splitlines():
+        name, _, ver = line.partition("\t")
+        if name and ver and re.fullmatch(r"[a-z0-9][a-z0-9+.-]*", name) and not UBUNTU_EXCLUDE.fullmatch(name) \
+                and "nodesource" not in ver:
+            q.add((f"{host}:ubuntu", eco or "Ubuntu:24.04:LTS", name, ver))
+    log(f"ubuntu remote {host}: {len(q)} 部品")
+    return sorted(q)
 
 
 def alpine_inventory():
@@ -436,7 +475,9 @@ def claude_investigate(new_high, report_path):
     if DRY or NO_CLAUDE or not CLAUDE_INVESTIGATE or not new_high:
         return None
     prompt = (
-        "あなたは VPS tk2-228-23810 の保守担当です。secwatch が新しく見つけた高・重大の脆弱性を調査してください。"
+        f"あなたは VPS tk2-228-23810 の保守担当です。secwatch({LABEL})が新しく見つけた高・重大の脆弱性を調査してください。"
+        + ("JP1 は別の VPS(Ubuntu 24.04)で、~/jp1-remote(REMOTE_MANAGEMENT.md・アプリの正本)と台帳 docs/security/findings-jp1-20261120.json に記録があります。"
+           "JP1 の中は見られないので、記録と部品の情報から判断してください。" if LABEL == "JP1" else "") +
         "対象の環境は docs/security(台帳 findings-20261026.json)とメモリ(~/.claude/projects/-home-debian-workspace/memory)に記録があります。"
         "それぞれについて、(1) この環境で実際にその機能・経路が使われ露出しているか、(2) 今すぐできる緩和策(設定・無効化・ファイアウォール等)、"
         "(3) 恒久対策(更新の見込み)、(4) 緊急度の判断(今夜中/今週/次回更新で可)を、日本語で簡潔にまとめてください。"
@@ -469,9 +510,10 @@ def main():
     findings = []
 
     # Debian(VPS)
-    vps = run_debsecan(VPS_SUITE)
+    vps = run_debsecan(VPS_SUITE) if CHECK_DEBIAN else []
     findings += vps
-    log(f"VPS debsecan: {len(vps)} 件(修正版あり {sum(1 for f in vps if f['fix_available'])})")
+    if CHECK_DEBIAN:
+        log(f"VPS debsecan: {len(vps)} 件(修正版あり {sum(1 for f in vps if f['fix_available'])})")
 
     # Debian(受信機)
     rs, runit = receiver_status_file()
@@ -483,7 +525,7 @@ def main():
         log(f"受信機 debsecan({runit}): {len(rcv)} 件")
 
     # OSV
-    queries = npm_inventory() + pip_inventory() + alpine_inventory()
+    queries = npm_inventory() + pip_inventory() + alpine_inventory() + ubuntu_remote_inventory()
     hits = osv_batch(queries)
     log(f"OSV: {len(queries)} 部品 → 該当 {len(hits)} 部品")
     for (label, name, ver), ids in hits.items():
@@ -506,7 +548,7 @@ def main():
     node_new = node_feed(state)
 
     # Debian 公式以外の配布元の新しい版(知らせるだけ)。前回知らせた版から変わったものが新着。初回は全部を新着として知らせる
-    tp = thirdparty_updates()
+    tp = thirdparty_updates() if CHECK_DEBIAN else []
     tp_first = "thirdparty" not in state
     tp_seen = state.get("thirdparty", {})
     tp_new = [x for x in tp if tp_seen.get(x["package"]) != x["candidate"]]
@@ -514,7 +556,7 @@ def main():
     log(f"配布元(Debian 公式以外)の新しい版: {len(tp)} 件(新着 {len(tp_new)})")
 
     # 対策(Debian の修正版)
-    apt_result = apply_debian_fixes(findings)
+    apt_result = apply_debian_fixes(findings) if CHECK_DEBIAN else None
 
     # 集計
     def lv(f):
@@ -530,8 +572,9 @@ def main():
     # 報告書
     os.makedirs(REPORT_DIR, exist_ok=True)
     report_path = os.path.join(REPORT_DIR, t0.strftime("%Y-%m-%d_%H%M") + ".md")
-    lines = [f"# secwatch 報告 {t0.strftime('%Y-%m-%d %H:%M')} JST", "",
-             f"- 照合した部品: Debian(VPS) / 受信機({runit or '取得不可'}) / OSV {len(queries)} 部品 / Node.js フィード",
+    lines = [f"# secwatch 報告({LABEL}) {t0.strftime('%Y-%m-%d %H:%M')} JST", "",
+             f"- 照合した部品: " + ("Debian(VPS) / " if CHECK_DEBIAN else "") + (f"受信機({runit or '取得不可'}) / " if RECEIVER_UNITS else "") +
+             f"OSV {len(queries)} 部品 / Node.js フィード",
              f"- 新しい脆弱性: {len(new)} 件 " + (", ".join(f"{k} {v}" for k, v in sorted(by_level.items())) if new else "なし"),
              f"- 自動対策: {apt_result or 'なし'}", ""]
     if new:
@@ -583,7 +626,7 @@ def main():
             body.append("調査の要約: " + (m.group(1) if m else claude_text)[:700].strip())
         body.append(f"報告書: {report_path}")
         prio = "high" if new_high else "default"
-        notify("secwatch: " + ("要確認(高・重大あり)" if new_high else "新着あり"), "\n".join(body), prio, "shield")
+        notify(f"secwatch{'' if LABEL == 'VPS' else ' ' + LABEL}: " + ("要確認(高・重大あり)" if new_high else "新着あり"), "\n".join(body), prio, "shield")
     log(f"done: new={len(new)} high={len(new_high)} node_new={len(node_new)} report={report_path}")
     return 0
 

@@ -89,3 +89,20 @@ sudo ./install.sh     # ipset/auditd・本体・auditd 規則・journald の上�
 `auditd-secguard.sh`・`zz-secguard-journald.conf`・`90-secguard.conf`。
 
 試し: `sudo python3 -I secguard.py --test-web`(今の Web の記録を最初から読み、遮断の候補を表示するだけ)。
+
+## 別のホストで動かす(2026-11-20・JP1)
+
+VPS 向けの既定(Caddy の記録の場所・守る対象・おとりの置き場・自分の IP)は `/etc/secguard.site.json` で置き換えられる(無ければ VPS の既定のまま)。
+
+```json
+{"caddy_log_dir": "/var/log/caddy", "caddy_log_globs": ["site.log"], "self_ips": ["203.0.113.1/32"],
+ "canary_dirs": ["/home/ubuntu/000-confidential"],
+ "targets": {"app": {"user": "appuser", "units": ["app"], "exe": ["/usr/bin/node"]}}}
+```
+
+- 通知先: `/etc/secguard.conf` に `NTFY_URL`/`NTFY_TOPIC` があればそれを使う(無ければ `service-watchdog.conf`)。
+- `SSH_QUIET_FROM`(空白区切りの IP): そこからの SSH のログインは記録だけ(監視・バックアップで機械的に入るホスト向け)。
+- `secguard-release <名前>` は site.json の targets の名前も受け付ける。
+- 防火壁(遮断リストを raw PREROUTING で落とす・専用ユーザーの外向きを `SECGUARD-EGRESS` で記録)は、そのホストの側で用意する。
+  JP1 の実例(設置台本・規則・防火壁の準備)は EZOS VPS の `~/jp1-remote/ops/secguard`(非公開)。
+

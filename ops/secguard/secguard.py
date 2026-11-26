@@ -28,6 +28,12 @@ takikawa と docker の flightlog/postgres)を見張り、攻撃らしい動き�
   secguard.py              常駐(secguard.service)
   secguard.py --test-web   Caddy の記録を最初から読み、判定だけ表示(遮断も通知もしない)
   secguard.py --make-canaries  おとりファイルを置く(install.sh から。常駐は書き込めない囲いの中なので)
+
+別のホスト(例 JP1・2026-11-20)では /etc/secguard.site.json で VPS 向けの既定を置き換える(無ければ VPS の既定のまま):
+  {"caddy_log_dir": "/var/log/caddy", "caddy_log_globs": ["jp1.log"], "canary_dirs": [...],
+   "self_ips": ["203.0.113.1/32"], "targets": {"名前": {"user": "...", "units": [...], "exe": [...]}}}
+通知先は /etc/secguard.conf の NTFY_URL/NTFY_TOPIC があればそれを、無ければ service-watchdog.conf を使う。
+SSH のログインは SSH_QUIET_FROM(空白区切りの IP)からなら記録だけにする(機械的なログインが多いホスト向け)。
 """
 import calendar
 import collections
@@ -47,7 +53,16 @@ from pathlib import Path
 CONF_PATH = os.environ.get("SECGUARD_CONF", "/etc/secguard.conf")
 STATE_DIR = Path(os.environ.get("SECGUARD_STATE", "/var/lib/secguard"))
 QUAR_DIR = STATE_DIR / "quarantine"
-CADDY_LOG_DIR = Path("/home/debian/saas/caddy/data/logs")
+SITE_PATH = os.environ.get("SECGUARD_SITE", "/etc/secguard.site.json")
+try:
+    SITE = json.load(open(SITE_PATH, encoding="utf-8"))
+except FileNotFoundError:
+    SITE = {}
+CADDY_LOG_DIR = Path(SITE.get("caddy_log_dir", "/home/debian/saas/caddy/data/logs"))
+CADDY_LOG_GLOBS = SITE.get("caddy_log_globs", ["*.access.log"])
+
+def caddy_logs():
+    return sorted({f for g in CADDY_LOG_GLOBS for f in CADDY_LOG_DIR.glob(g)})
 AUDIT_LOG = Path("/var/log/audit/audit.log")
 WATCHDOG_CONF = "/etc/service-watchdog.conf"
 IPSET = "secguard-ban"
@@ -57,7 +72,7 @@ TEST = "--test-web" in sys.argv
 
 # おとりファイル(ランサム攻撃の早期発見・2026-11-16)。誰も触らないはずの場所に置き、auditd(sg_canary)で見張る。
 # 置き場は 50-secguard.rules の sg_canary と合わせる。root の持ち物・書き込み不可にして、試みた時点で記録に残す。
-CANARY_DIRS = ["/home/debian/000-confidential", "/home/debian/saas/000-confidential",
+CANARY_DIRS = SITE.get("canary_dirs") or ["/home/debian/000-confidential", "/home/debian/saas/000-confidential",
                "/home/debian/workspace/000-confidential", "/var/lib/000-confidential",
                "/var/backups/000-confidential", "/opt/000-confidential", "/srv/000-confidential",
                "/root/000-confidential"]
@@ -102,7 +117,7 @@ ENFORCE = CONF["ACTION"] == "enforce" and not TEST
 # group: 隔離の名前(quarantine のファイル名)。units: 止める systemd ユニット(タイマーも)。
 # docker: 止めるコンテナ。watchdog: service-watchdog の名前(隔離中は起こし直さない)。
 # exe: その uid が実行してよいもの(実体のパス)。ppid が 1(systemd が起動)なら起動として扱う。
-TARGETS = {
+TARGETS = SITE.get("targets") or {
     "ogn": {"user": "ogn", "units": ["ogn-web", "ogn-collect", "ogn-web-drone", "ogn-web-dropzones", "ogn-web-amedas",
                                     "ogn-web-wind", "ogn-notify-receivers"],
             "timers": ["ogn-web-drone", "ogn-web-dropzones", "ogn-web-amedas", "ogn-web-wind", "ogn-notify-receivers"],
@@ -132,7 +147,8 @@ DANGEROUS = {"sh", "bash", "dash", "zsh", "ash", "ksh", "busybox", "nc", "ncat",
 
 # VPN の中・内部・自分自身は遮断しない
 NEVER_BAN = [ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.0/8",
-                                               "160.16.105.64/32", "::1/128", "fc00::/7", "fe80::/10")]
+                                               "::1/128", "fc00::/7", "fe80::/10",
+                                               *SITE.get("self_ips", ["160.16.105.64/32"]))]
 for n in CONF["ALLOW_IPS"].split():
     try:
         NEVER_BAN.append(ipaddress.ip_network(n, strict=False))
@@ -162,6 +178,8 @@ def event(kind, **kw):
         log(f"event write failed: {e}")
 
 def read_ntfy():
+    if CONF.get("NTFY_TOPIC"):
+        return CONF.get("NTFY_URL", "https://ntfy.sh").rstrip("/"), CONF["NTFY_TOPIC"]
     url, topic = "https://ntfy.sh", ""
     try:
         for line in open(WATCHDOG_CONF, encoding="utf-8"):
@@ -502,6 +520,8 @@ def on_journal(j):
         m = re.search(r"Accepted (\S+) for (\S+) from (\S+)", msg)
         if m:
             event("ssh_login", method=m.group(1), user=m.group(2), ip=m.group(3))
+            if m.group(3) in CONF.get("SSH_QUIET_FROM", "").split():
+                return
             notify("secguard: SSH ログイン", f"{m.group(2)} ← {m.group(3)} ({m.group(1)})\n{stamp()}", "default", "key")
             return
         m = re.search(r"(Failed \S+|Invalid user \S*) .*?from (\S+)", msg)
@@ -812,7 +832,7 @@ def main():
         return
     if TEST:
         n = 0
-        for f in sorted(CADDY_LOG_DIR.glob("*.access.log")):
+        for f in caddy_logs():
             for line in open(f, "rb"):
                 try:
                     on_web(json.loads(line), f.name); n += 1
@@ -831,7 +851,7 @@ def main():
     last_listen = 0
     last_canary = time.time()
     while True:
-        for f in CADDY_LOG_DIR.glob("*.access.log"):
+        for f in caddy_logs():
             if f not in tails:
                 tails[f] = Tail(f)
             for line in tails[f].lines():

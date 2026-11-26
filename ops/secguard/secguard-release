@@ -10,6 +10,7 @@ if [ $# -eq 0 ]; then
   exit 0
 fi
 g="$1"
+[[ "$g" =~ ^[a-z0-9][a-z0-9_-]{0,31}$ ]] || { echo "名前が不正: $g" >&2; exit 2; }
 case "$g" in
   ogn) units="ogn-web ogn-collect"; timers="ogn-web-drone ogn-web-dropzones ogn-web-amedas ogn-web-wind ogn-notify-receivers"; wd="ogn-web ogn-collect" ;;
   navlog) units="navlog"; timers=""; wd="navlog" ;;
@@ -17,7 +18,21 @@ case "$g" in
   takikawa) units="takikawa-web"; timers=""; wd="takikawa" ;;
   flightlog) units=""; timers=""; wd="flightlog"; ctrs="flightlog-app" ;;
   postgres) units=""; timers=""; wd="flightlog"; ctrs="saas-postgres flightlog-app" ;;
-  *) echo "知らない名前: $g" >&2; exit 2 ;;
+  *)
+    # 別のホスト(/etc/secguard.site.json の targets)。2026-11-20 JP1 向け
+    site=/etc/secguard.site.json
+    [ -r "$site" ] || { echo "知らない名前: $g" >&2; exit 2; }
+    read -r units timers wd < <(python3 -I - "$site" "$g" <<'PY'
+import json, sys
+t = json.load(open(sys.argv[1])).get("targets", {}).get(sys.argv[2])
+if not t:
+    sys.exit(3)
+f = lambda k: ",".join(t.get(k, [])) or "-"
+print(f("units"), f("timers"), f("watchdog"))
+PY
+    ) || { echo "知らない名前: $g" >&2; exit 2; }
+    units="${units//,/ }"; timers="${timers//,/ }"; wd="${wd//,/ }"
+    [ "$units" = - ] && units=""; [ "$timers" = - ] && timers=""; [ "$wd" = - ] && wd="" ;;
 esac
 rm -f "$Q/$g"; for n in $wd; do rm -f "$Q/$n"; done
 for u in $units; do systemctl start "$u.service"; done

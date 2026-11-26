@@ -37,3 +37,20 @@ python3 /usr/local/bin/secwatch.py --refresh-receiver # 受信機の在庫を取
   導入直後の報告書は大きい(通知には件数と上位だけ)。
 - 無人の Claude 調査は提案まで。対策の適用(設定変更・更新)は EZOS から浩さんの指示で行う。
 - 自動 apt は Debian の修正版(stable / security)だけ。再起動が要る更新(カーネル等)は通知で知らせる。
+
+## 別のホストの見張り(2026-11-20・JP1)
+
+同じ `secwatch.py` を、別の状態・報告・通知先で 2 つ目として動かせる(VPS の照合は外す)。
+
+| 環境変数 | 意味 |
+|---|---|
+| `SECWATCH_LABEL` | 報告書と通知の見出し(例 `JP1`) |
+| `SECWATCH_DEBIAN=0` | VPS の debsecan・自動 apt・配布元の見張りをしない |
+| `SECWATCH_PIP=0` | pip --user を見ない |
+| `SECWATCH_UBUNTU_REMOTE="host\|Ubuntu:24.04:LTS"` | `ssh host` で dpkg の一覧(ソース名と版)を取り、OSV の Ubuntu で照合する。更新は相手の無人更新が行う |
+| `SECWATCH_UBUNTU_EXCLUDE` | 照合しないソース名の正規表現(既定 `linux(-.*)?\|nodejs\|caddy`=カーネルは既知 2000 件超で無人更新+自動再起動に任せる・Ubuntu 以外の配布元は誤報になる) |
+| `SECWATCH_RECEIVERS=` / `SECWATCH_ALPINE_CONTAINERS=` | 空にすると受信機・コンテナを見ない |
+| `SECWATCH_NPM_LOCKS` / `SECWATCH_STATE_DIR` / `SECWATCH_REPORT_DIR` / `SECWATCH_NTFY_CONF` | そのホスト用の lock・状態・報告書・通知先 |
+
+JP1 の実例(`secwatch-jp1.{service,timer,env}`)は EZOS VPS の `~/jp1-remote/ops/secwatch`(非公開)。
+
