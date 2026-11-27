@@ -1,6 +1,21 @@
 {
-  "current": "1.1.25",
+  "current": "1.1.26",
   "releases": [
+    {
+      "version": "1.1.26",
+      "date": "2026-11-27",
+      "notes": {
+        "ja": [
+          "secwatch: docker イメージの自動更新(SECWATCH_AUTO_DOCKER)の結果を、報告書の見出し『自動対策』と latest.json(docker キー)にも記録(これまでは ntfy 通知にしか出ず、報告書は『自動対策: なし』と紛らわしかった)"
+        ],
+        "en": [
+          "secwatch: the result of the docker image auto-update (SECWATCH_AUTO_DOCKER) is now recorded in the report header 'auto-fix' and in latest.json (docker key), not only in the ntfy notification (the report used to misleadingly say 'auto-fix: none')"
+        ],
+        "he": [
+          "secwatch: תוצאת העדכון האוטומטי של תמונות docker‏ (SECWATCH_AUTO_DOCKER) נרשמת כעת גם בכותרת הדוח 'תיקון אוטומטי' וב-latest.json‏ (מפתח docker), ולא רק בהתראת ntfy (בעבר הדוח ציין באופן מטעה 'תיקון אוטומטי: אין')"
+        ]
+      }
+    },
     {
       "version": "1.1.25",
       "date": "2026-11-26",

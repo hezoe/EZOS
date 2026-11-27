@@ -18,7 +18,7 @@ CVE-2026-98432(受信機の IP オプションの件)のように、公表され
 ## 動き(`secwatch.timer` 08:30 / 20:30 JST)
 1. 在庫 → 照合 → 新しい脆弱性(状態 `/var/lib/secwatch/state.json` に無いもの)を抽出
 2. 報告書 `docs/security/secwatch/YYYY-MM-DD_HHMM.md` と `latest.json`
-3. Debian の修正版を apt で適用(VPS のみ)
+3. Debian の修正版を apt で適用(VPS のみ)。`SECWATCH_AUTO_DOCKER=1` のときは修正版のある Alpine コンテナのイメージも作り直す。apt・docker どちらの自動対策の結果も報告書の見出し「自動対策」と `latest.json`(`apt`/`docker` キー)に記録する
 4. 新着があれば ntfy(高・重大があれば高優先)。通知には上位 6 件・自動対策・調査の要約・報告書の場所
 5. 高・重大の新着があれば Claude Code を無人で起動し(読み取りのツールだけ・変更しない)、露出・緩和策・恒久対策・緊急度を調べて報告書に追記、要約を通知
 

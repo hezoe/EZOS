@@ -558,6 +558,9 @@ def main():
     # 対策(Debian の修正版)
     apt_result = apply_debian_fixes(findings) if CHECK_DEBIAN else None
 
+    # docker イメージの更新(Alpine の修正版がある場合・任意)。報告書に結果を載せるためここで行う
+    docker_result = apply_docker_updates(new) if new else None
+
     # 集計
     def lv(f):
         return (f.get("level") or "unknown").lower()
@@ -576,7 +579,7 @@ def main():
              f"- 照合した部品: " + ("Debian(VPS) / " if CHECK_DEBIAN else "") + (f"受信機({runit or '取得不可'}) / " if RECEIVER_UNITS else "") +
              f"OSV {len(queries)} 部品 / Node.js フィード",
              f"- 新しい脆弱性: {len(new)} 件 " + (", ".join(f"{k} {v}" for k, v in sorted(by_level.items())) if new else "なし"),
-             f"- 自動対策: {apt_result or 'なし'}", ""]
+             f"- 自動対策: {apt_result or 'なし'}" + (f" / docker: {docker_result}" if docker_result else ""), ""]
     if new:
         lines += ["## 新しい脆弱性", "", "| 区分 | 部品 | 版 | ID | 深刻度 | 修正版 | 内容 |", "|---|---|---|---|---|---|---|"]
         for f in sorted(new, key=lambda x: (x.get("score") or 0), reverse=True)[:200]:
@@ -593,12 +596,9 @@ def main():
         lines += ["", "更新: `sudo apt-get install --only-upgrade <部品>`(docker の部品は docker が再起動し、Caddy・FlightLog・PostgreSQL が数十秒止まる)", ""]
     lines += ["## 全体", ""] + [f"- {k}: {v} 件(未修正の低緊急度を含む)" for k, v in sorted(total_by_src.items())]
     open(report_path, "w", encoding="utf-8").write("\n".join(lines) + "\n")
-    json.dump({"at": now_iso, "new": new, "node_new": node_new, "apt": apt_result, "totals": total_by_src, "thirdparty": tp, "thirdparty_new": tp_new},
+    json.dump({"at": now_iso, "new": new, "node_new": node_new, "apt": apt_result, "docker": docker_result, "totals": total_by_src, "thirdparty": tp, "thirdparty_new": tp_new},
               open(os.path.join(REPORT_DIR, "latest.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
     save_state(state)
-
-    # docker イメージの更新(Alpine の修正版がある場合・任意)
-    docker_result = apply_docker_updates(new) if new else None
 
     # Claude の調査(初回=基準作成では行わない)
     claude_text = claude_investigate(new_high, report_path) if (new_high and not first_run) else None
