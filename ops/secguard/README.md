@@ -100,7 +100,8 @@ VPS 向けの既定(Caddy の記録の場所・守る対象・おとりの置き
  "targets": {"app": {"user": "appuser", "units": ["app"], "exe": ["/usr/bin/node"]}}}
 ```
 
-- 通知先: `/etc/secguard.conf` に `NTFY_URL`/`NTFY_TOPIC` があればそれを使う(無ければ `service-watchdog.conf`)。
+- 通知先: `/etc/secguard.conf` に `NTFY_URL`/`NTFY_TOPIC` があればそれを使う(無ければ `service-watchdog.conf`)。至急(urgent/high=隔離・新しい待ち受け・ランサムの疑いなど)は `NTFY_TOPIC_URGENT` へ(2026-12-03・無ければ同じトピック)。
+- まとめ通知(2026-12-03 から): 30 分ごとのまとめは**設定の書き換えがあったときだけ**送る。自動の遮断と記録は**毎朝 7 時台(`DAILY_HOUR`)の最初の 1 回**に過去 24 時間分をまとめて送り、何も無ければ「毎朝のまとめ(異常なし)」。以前は「遮断1・変更0」が 1 日 7 通ほど出て至急の通知を埋もれさせていた。再起動するとその日に貯めた分は消える。
 - `SSH_QUIET_FROM`(空白区切りの IP): そこからの SSH のログインは記録だけ(監視・バックアップで機械的に入るホスト向け)。
 - `secguard-release <名前>` は site.json の targets の名前も受け付ける。
 - 防火壁(遮断リストを raw PREROUTING で落とす・専用ユーザーの外向きを `SECGUARD-EGRESS` で記録)は、そのホストの側で用意する。

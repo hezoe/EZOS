@@ -13,17 +13,44 @@ CONF="${1:-/etc/service-watchdog.conf}"
 : "${NTFY_URL:?}"; : "${NTFY_TOPIC:?}"; : "${STATE_DIR:?}"
 : "${FAIL_THRESHOLD:=3}"; : "${COOLDOWN_SEC:=900}"; : "${POST_RESTART_WAIT:=8}"
 : "${CURL_TIMEOUT:=6}"; : "${SYSTEMIC_THRESHOLD:=3}"
+: "${QUAR_DIR:=/var/lib/secguard/quarantine}"   # secguard の隔離の印(試験のときだけ差し替える)
 mkdir -p "$STATE_DIR"
 HOST="$(hostname -s 2>/dev/null || hostname)"
 now() { date +%s; }
 stamp() { date '+%F %T %Z'; }
 log() { echo "[$(stamp)] $*"; }
 
+# 2026-12-03: 至急(priority high/urgent)は NTFY_TOPIC_URGENT へ。ふだんのお知らせに埋もれて隔離に 24 時間気づかなかったため
+# (2026-12-02 flightlog)。NTFY_TOPIC_URGENT が無ければ従来どおり NTFY_TOPIC。
+ntfy_topic() { case "$1" in high|urgent|max|4|5) echo "${NTFY_TOPIC_URGENT:-$NTFY_TOPIC}" ;; *) echo "$NTFY_TOPIC" ;; esac; }
 # ntfy 通知。Title はASCIIのみ(ヘッダ制約)、本文はUTF-8可。
 notify() {
   local title="$1" body="$2" prio="${3:-default}" tags="${4:-warning}"
   curl -s -m 8 -H "Title: $title" -H "Priority: $prio" -H "Tags: $tags" \
-    --data-binary "$body" "$NTFY_URL/$NTFY_TOPIC" >/dev/null 2>&1
+    --data-binary "$body" "$NTFY_URL/$(ntfy_topic "$prio")" >/dev/null 2>&1
+}
+
+# 2026-12-03: secguard の隔離が続いている間は、至急のトピックへ QUAR_REMIND_SEC(既定 3 時間)ごとに思い出させる。
+# 隔離の直後は secguard 自身が知らせるので最初の 1 回は隔離から QUAR_REMIND_SEC 後。夜(0 時〜QUAR_QUIET_END 時・既定 7)は
+# 送らず、明けて最初の巡回でまとめて 1 回。隔離の通知が夜中の 1 回きりで 24 時間気づかなかった(2026-12-02 flightlog)ため。
+remind_quarantine() {
+  local nm="$1" q="$QUAR_DIR/$1" rf="$STATE_DIR/$1.quar_remind" h last since hrs why
+  h=$((10#$(date +%H)))
+  [ "$h" -lt "${QUAR_QUIET_END:-7}" ] && return 0
+  since="$(stat -c %Y "$q" 2>/dev/null || echo 0)"
+  [ $(( $(now) - since )) -lt "${QUAR_REMIND_SEC:-10800}" ] && return 0
+  last="$(cat "$rf" 2>/dev/null || echo 0)"
+  [ $(( $(now) - last )) -lt "${QUAR_REMIND_SEC:-10800}" ] && return 0
+  date +%s > "$rf"
+  hrs=$(( ($(now) - since) / 3600 ))
+  why="$(head -c 400 "$q" 2>/dev/null | head -n 2 | sed '1s/^[0-9.]* //' | tr '\n' ' ')"
+  log "REMIND $nm: secguard で隔離中(${hrs} 時間)"
+  notify "watchdog: $nm quarantined ${hrs}h" \
+"🔴 $nm は secguard に隔離(停止)されたままです。$(date -d "@$since" '+%m/%d %H:%M') から約 ${hrs} 時間。
+理由: ${why}
+確かめてから戻す: sudo secguard-release $nm
+(直るまで $(( ${QUAR_REMIND_SEC:-10800} / 3600 )) 時間ごとにお知らせします。夜 0〜${QUAR_QUIET_END:-7} 時は送りません)
+$(stamp) $HOST" high rotating_light
 }
 
 # 健全性チェック。健全=0/異常=1。詳細を CHK_DETAIL に残す。
@@ -255,7 +282,8 @@ n=0; failing=()
 for rec in "${SERVICES[@]}"; do
   IFS='|' read -r nm kd tg mn mx sb rs <<< "$rec"
   # 2026-11-14: secguard が乗っ取りの兆候で隔離(停止)したサービスは起こし直さない(ops/secguard)
-  if [ -e "/var/lib/secguard/quarantine/$nm" ]; then log "skip $nm: secguard で隔離中"; continue; fi
+  if [ -e "$QUAR_DIR/$nm" ]; then log "skip $nm: secguard で隔離中"; remind_quarantine "$nm"; continue; fi
+  rm -f "$STATE_DIR/$nm.quar_remind"
   NAME[n]="$nm"; KIND[n]="$kd"; TARGET[n]="$tg"; SMIN[n]="${mn:-0}"; SMAX[n]="${mx:-0}"; SUBSTR[n]="$sb"; RESTART[n]="$rs"
   if run_check "$kd" "$tg" "${mn:-0}" "${mx:-0}" "$sb"; then OKV[n]=1; else OKV[n]=0; failing+=("$n"); fi
   DET[n]="$CHK_DETAIL"

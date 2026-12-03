@@ -17,7 +17,10 @@ DONE="$SD/certrenew_${HOSTC}.done"
 LASTDAY="${CERTRENEW_LASTDAY:-09-13}"    # 窓最終日(MM-DD)
 HS="$(hostname -s 2>/dev/null || hostname)"
 stamp(){ date '+%F %T %Z'; }
-notify(){ curl -s -m 8 -H "Title: $1" -H "Priority: ${3:-default}" -H "Tags: ${4:-lock}" --data-binary "$2" "$NTFY_URL/$NTFY_TOPIC" >/dev/null 2>&1; }
+# 2026-12-03: 至急(priority high/urgent)は NTFY_TOPIC_URGENT へ。ふだんのお知らせに埋もれて隔離に 24 時間気づかなかったため
+# (2026-12-02 flightlog)。NTFY_TOPIC_URGENT が無ければ従来どおり NTFY_TOPIC。
+ntfy_topic() { case "$1" in high|urgent|max|4|5) echo "${NTFY_TOPIC_URGENT:-$NTFY_TOPIC}" ;; *) echo "$NTFY_TOPIC" ;; esac; }
+notify(){ curl -s -m 8 -H "Title: $1" -H "Priority: ${3:-default}" -H "Tags: ${4:-lock}" --data-binary "$2" "$NTFY_URL/$(ntfy_topic "${3:-default}")" >/dev/null 2>&1; }
 
 mkdir -p "$SD"
 [ -f "$DONE" ] && exit 0      # 既に更新確認済み

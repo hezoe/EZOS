@@ -5,6 +5,9 @@
 # --- 通知(ntfy) ---
 NTFY_URL="https://ntfy.sh"
 NTFY_TOPIC="CHANGE-ME-your-secret-topic"   # 秘匿。購読者に通知が届く。推測困難な文字列にする
+NTFY_TOPIC_URGENT="CHANGE-ME-urgent-topic" # 至急(priority high/urgent)だけを送るトピック。無ければ全部 NTFY_TOPIC
+#QUAR_REMIND_SEC=10800                     # secguard の隔離が続く間の再通知の間隔(秒)
+#QUAR_QUIET_END=7                          # 再通知を送らない夜の終わり(0 時〜この時)
 
 # --- 判定パラメータ ---
 FAIL_THRESHOLD=3          # 連続失敗が何回で再起動するか

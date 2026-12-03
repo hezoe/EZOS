@@ -15,6 +15,7 @@ CONF="${1:-/etc/remote-host-watch.conf}"
 # 通知先は service-watchdog と同じ
 # shellcheck source=/dev/null
 [ -z "${NTFY_TOPIC:-}" ] && [ -r /etc/service-watchdog.conf ] && . <(grep -E '^NTFY_(URL|TOPIC)=' /etc/service-watchdog.conf)
+[ -z "${NTFY_TOPIC_URGENT:-}" ] && [ -r /etc/service-watchdog.conf ] && . <(grep -E '^NTFY_TOPIC_URGENT=' /etc/service-watchdog.conf)
 : "${NTFY_URL:=https://ntfy.sh}"; : "${NTFY_TOPIC:?}"
 : "${STATE_DIR:=/var/lib/remote-host-watch}"; : "${FAIL_THRESHOLD:=3}"; : "${REMIND_SEC:=21600}"
 : "${CURL_TIMEOUT:=10}"; : "${WG_STALE_SEC:=180}"
@@ -24,10 +25,13 @@ now() { date +%s; }
 stamp() { date '+%F %T %Z'; }
 log() { echo "[$(stamp)] $*"; }
 
+# 2026-12-03: 至急(priority high/urgent)は NTFY_TOPIC_URGENT へ。ふだんのお知らせに埋もれて隔離に 24 時間気づかなかったため
+# (2026-12-02 flightlog)。NTFY_TOPIC_URGENT が無ければ従来どおり NTFY_TOPIC。
+ntfy_topic() { case "$1" in high|urgent|max|4|5) echo "${NTFY_TOPIC_URGENT:-$NTFY_TOPIC}" ;; *) echo "$NTFY_TOPIC" ;; esac; }
 notify() {
   local title="$1" body="$2" prio="${3:-default}" tags="${4:-warning}"
   curl -s -m 8 -H "Title: $title" -H "Priority: $prio" -H "Tags: $tags" \
-    --data-binary "$body" "$NTFY_URL/$NTFY_TOPIC" >/dev/null 2>&1
+    --data-binary "$body" "$NTFY_URL/$(ntfy_topic "$prio")" >/dev/null 2>&1
 }
 
 # agent <user@host> <鍵> <コマンド...>: 相手の入口を呼ぶ

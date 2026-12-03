@@ -92,7 +92,8 @@ def load_conf():
         "WEB_FLOOD_REQ": "3000",       # 5 分間の要求数がこの数で遮断(1 秒 10 件相当)
         "LEARN_UNTIL": "0",            # この時刻(epoch)までは見覚えのない実行・待ち受けを覚えるだけ(止めない)
         "CONTAINER_START_GRACE": "120",  # コンテナの起動からこの秒数の実行は起動の手順として記録だけ(止めない)
-        "DIGEST_SEC": "1800",          # 遮断・設定変更のまとめ通知の間隔
+        "DIGEST_SEC": "1800",          # 設定変更のまとめ通知の間隔(遮断・記録は毎朝のまとめへ)
+        "DAILY_HOUR": "7",             # 毎朝のまとめを送る時(この時台以降の最初の 1 回)
         "NOTIFY_MAX_PER_HOUR": "30",   # 通知の上限(至急の停止の通知は数えない)
         "ALLOW_IPS": "",               # 遮断しない IP/CIDR(空白区切り。自宅・事務所など。repo には書かない)
         "BLOCK_NETS": "",              # 期限なしに遮断する IPv4 区画(空白区切り。常習の発信元)
@@ -178,20 +179,24 @@ def event(kind, **kw):
         log(f"event write failed: {e}")
 
 def read_ntfy():
-    if CONF.get("NTFY_TOPIC"):
-        return CONF.get("NTFY_URL", "https://ntfy.sh").rstrip("/"), CONF["NTFY_TOPIC"]
-    url, topic = "https://ntfy.sh", ""
+    """(url, いつものトピック, 至急のトピック)。至急のトピックは 2026-12-03 から(無ければいつものトピック)。"""
+    url, topic, urgent = "https://ntfy.sh", "", ""
     try:
         for line in open(WATCHDOG_CONF, encoding="utf-8"):
-            m = re.match(r'\s*(NTFY_URL|NTFY_TOPIC)=["\']?([^"\'\s#]+)', line)
+            m = re.match(r'\s*(NTFY_URL|NTFY_TOPIC|NTFY_TOPIC_URGENT)=["\']?([^"\'\s#]+)', line)
             if m:
                 if m.group(1) == "NTFY_URL":
                     url = m.group(2)
-                else:
+                elif m.group(1) == "NTFY_TOPIC":
                     topic = m.group(2)
+                else:
+                    urgent = m.group(2)
     except OSError:
         pass
-    return url.rstrip("/"), topic
+    if CONF.get("NTFY_TOPIC"):
+        url, topic = CONF.get("NTFY_URL", url), CONF["NTFY_TOPIC"]
+    urgent = CONF.get("NTFY_TOPIC_URGENT") or urgent or topic
+    return url.rstrip("/"), topic, urgent
 
 _sent = collections.deque()
 def notify(title, body, priority="default", tags="shield", force=False):
@@ -204,7 +209,10 @@ def notify(title, body, priority="default", tags="shield", force=False):
     if not force and len(_sent) >= I("NOTIFY_MAX_PER_HOUR"):
         return
     _sent.append(now)
-    url, topic = read_ntfy()
+    url, topic, urgent = read_ntfy()
+    # 2026-12-03: 至急(urgent/high)は至急のトピックへ。ふだんのお知らせに埋もれて隔離に 24 時間気づかなかったため
+    if priority in ("urgent", "high", "max", "4", "5"):
+        topic = urgent
     if not topic:
         return
     try:
@@ -785,14 +793,40 @@ def check_listeners():
             notify("secguard: 新しい待ち受けポート", f"{proto} {local} uid={uid}\n心当たりが無ければ確かめてください。\n{stamp()}", "high")
 
 # ── まとめ通知 ─────────────────────────────────────────────────────────────────────
+# 2026-12-03: 30 分ごとのまとめは「設定の書き換え」があったときだけ送る。自動の遮断(手を動かす必要が無い)と記録は
+# 毎朝 DAILY_HOUR 時台の最初の 1 回にまとめて送り、何も無い日も「異常なし」を送る(1 日 7 回ほどの「遮断1・変更0」が
+# 至急の通知を埋もれさせていたため)。
 last_digest = time.time()
+daily = {"bans": [], "changes": 0, "info": [], "day": time.strftime("%Y-%m-%d") if time.localtime().tm_hour >= 7 else ""}
+def daily_digest():
+    lt = time.localtime()
+    today = time.strftime("%Y-%m-%d", lt)
+    if lt.tm_hour < I("DAILY_HOUR") or daily["day"] == today:
+        return
+    daily["day"] = today
+    b, c, i = daily["bans"], daily["changes"], daily["info"]
+    if not (b or c or i):
+        notify("secguard: 毎朝のまとめ(異常なし)", "過去 24 時間: 遮断 0・設定の書き換え 0・記録 0。\n" + stamp(), "low")
+    else:
+        parts = [f"過去 24 時間: 遮断 {len(b)}・設定の書き換え {c}・記録 {len(i)}"]
+        if b:
+            parts.append(f"遮断{'' if ENFORCE else '(観察モード=実際には遮断していない)'}:\n" + "\n".join(b[:15]) +
+                         (f"\n…ほか {len(b) - 15} 件" if len(b) > 15 else ""))
+        if i:
+            parts.append("記録:\n" + "\n".join(i[:10]) + (f"\n…ほか {len(i) - 10} 件" if len(i) > 10 else ""))
+        notify(f"secguard: 毎朝のまとめ(遮断{len(b)}・変更{c})", "\n\n".join(parts) + "\n" + stamp(), "low")
+    daily["bans"], daily["changes"], daily["info"] = [], 0, []
+
 def digest():
     global last_digest
+    daily_digest()
     if time.time() - last_digest < I("DIGEST_SEC"):
         return
     last_digest = time.time()
     b, c, i = pending_digest["bans"], pending_digest["changes"], pending_digest["info"]
-    if not (b or c or i):
+    daily["bans"] = (daily["bans"] + b)[-500:]; daily["changes"] += len(c); daily["info"] = (daily["info"] + i)[-500:]
+    if not c:                      # 設定の書き換えが無ければ送らず、毎朝のまとめへ
+        pending_digest["bans"], pending_digest["changes"], pending_digest["info"] = [], [], []
         return
     parts = []
     if b:

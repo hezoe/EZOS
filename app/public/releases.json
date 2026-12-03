@@ -1,6 +1,27 @@
 {
-  "current": "1.1.27",
+  "current": "1.1.28",
   "releases": [
+    {
+      "version": "1.1.28",
+      "date": "2026-12-03",
+      "notes": {
+        "ja": [
+          "通知: 至急(priority high/urgent)の通知を別のトピック NTFY_TOPIC_URGENT へ分けた(サービスの停止・隔離・乗っ取りの兆候・VPS の自己修復・別ホストの停止・証明書の期限切れ間近など)。回復やお知らせは従来のトピックのまま。secguard の隔離の通知が夜中の 1 回きりで、ふだんのお知らせに埋もれて 24 時間気づかなかったため",
+          "service-watchdog: secguard の隔離が続いている間は、至急のトピックへ 3 時間ごとに思い出させる(夜 0〜7 時は送らず、朝に 1 回)",
+          "secguard: 30 分ごとのまとめは設定の書き換えがあったときだけ。自動の遮断と記録は毎朝 7 時台に 1 日分をまとめて 1 通(何も無ければ「異常なし」)"
+        ],
+        "en": [
+          "Notifications: urgent alerts (priority high/urgent: service down, quarantine, signs of compromise, VPS self-heal, remote host down, certificate about to expire) now go to a separate topic NTFY_TOPIC_URGENT; recoveries and routine notices stay on the usual topic. A quarantine alert was sent only once at night and got buried among routine notices, so it went unnoticed for 24 hours",
+          "service-watchdog: while a service stays quarantined by secguard, a reminder is sent to the urgent topic every 3 hours (not between 0:00 and 7:00; one in the morning instead)",
+          "secguard: the 30-minute digest is sent only when configuration files were changed; automatic blocks and records are summarised once every morning around 7:00 ('all clear' if nothing happened)"
+        ],
+        "he": [
+          "התראות: התראות דחופות (עדיפות high/urgent: שירות שנפל, הסגר, סימני חדירה, ריפוי עצמי של ה-VPS, מארח מרוחק שנפל, תעודה שעומדת לפוג) נשלחות כעת לנושא נפרד NTFY_TOPIC_URGENT; הודעות התאוששות והודעות שגרתיות נשארות בנושא הרגיל. התראת הסגר נשלחה פעם אחת בלילה ונבלעה בין ההודעות השגרתיות, ולכן לא נראתה במשך 24 שעות",
+          "service-watchdog: כל עוד שירות נשאר בהסגר של secguard, נשלחת תזכורת לנושא הדחוף כל 3 שעות (לא בין 0:00 ל-7:00; במקום זאת אחת בבוקר)",
+          "secguard: הסיכום של כל 30 דקות נשלח רק כשקובצי תצורה שונו; חסימות אוטומטיות ורישומים מסוכמים פעם בבוקר בסביבות 7:00 ('הכול תקין' אם לא קרה דבר)"
+        ]
+      }
+    },
     {
       "version": "1.1.27",
       "date": "2026-12-03",

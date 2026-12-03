@@ -42,6 +42,8 @@ sudo ops/watchdog/install.sh           # 再実行（既存 /etc conf は保持�
 `service-watchdog.conf.example` のコメント参照。主なもの:
 - `SERVICES=( "name|kind|target|min|max|substr|restart_cmd" ... )` — 監視対象。kind=http/systemd。
 - `NTFY_URL` / `NTFY_TOPIC` — 通知先。トピックは秘匿。
+- `NTFY_TOPIC_URGENT`(2026-12-03) — **至急**の通知先。priority が high/urgent(4/5)の通知(停止・再起動しても直らない・隔離・乗っ取りの兆候・VPS の自己修復・JP1 の停止・証明書の期限切れ間近など)だけをここへ送り、回復(default)やお知らせは `NTFY_TOPIC` のまま。ふだんのお知らせに埋もれないよう、スマホではこのトピックだけ「おやすみモードでも鳴らす」にする。未設定なら従来どおり全部 `NTFY_TOPIC`。service-watchdog・remote-host-watch・cert-renewal-check・secguard・catvpn-cert-expiry が読む(vps-healthcheck は `/etc/vps-healthcheck.conf` に同じ行)。
+- `QUAR_REMIND_SEC`(既定 10800)/ `QUAR_QUIET_END`(既定 7) — secguard の隔離が続く間の再通知。隔離から 3 時間後に 1 回目、以後 3 時間ごとに至急のトピックへ(夜 0 時〜7 時は送らず、明けて最初の巡回で 1 回)。隔離が解けたら止まる。`QUAR_DIR` は試験用(既定 `/var/lib/secguard/quarantine`)。
 - `DISK_*` / `CERT_*` / `MEM_*` — 環境アラート閾値。`CERT_HOSTS` は証明書残日数を見る公開ドメイン。
 - `DEADMAN_URL` — healthchecks.io 等の ping URL（空=無効）。毎巡回 ping し、途絶を外部が検知。
 - `FAILED_UNITS_CHECK` / `FAILED_UNITS_IGNORE` — systemd failed の総ざらいと除外。
