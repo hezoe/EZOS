@@ -239,8 +239,23 @@
 <tr><td><span class="tag">Tabs</span> + button</td><td>The list of terminal tabs. Use <span class="key">+</span> to add a new terminal (tmux session). The tabs are authoritative on the server side and shared across all devices.</td></tr>
 <tr><td><span class="tag">Usage</span> widget</td><td>Shows Claude's usage (5-hour and weekly windows) as bars (updates only while Claude is running).</td></tr>
 <tr><td><span class="tag">Connection</span> ●</td><td>Shows the terminal's WebSocket connection state by color.</td></tr>
+<tr><td><span class="tag">📊</span> dashboard</td><td>Shows the live health of the services you run in a new tab (read-only). See <a href="#dashboard">below</a>.</td></tr>
 <tr><td><span class="tag">☰</span> menu</td><td>A hamburger menu gathering help, language, settings, and log off (next chapter).</td></tr>
 </table>
+
+<h3 id="dashboard">Dashboard (📊)</h3>
+<p>Press <span class="key">📊</span> in the header to open, in a new tab, a page that shows the health of the services you run on EZOS as a picture and lists (opening <code>/dashboard</code> directly does the same; login required). Values refresh automatically every few seconds and <strong>no AI is used</strong>. The page is <strong>read-only</strong>: it never restarts or changes anything.</p>
+<table>
+<tr><th>Section</th><th>Contents</th></tr>
+<tr><td>Top bar</td><td>Overall state (all normal / n warnings / n critical), "updated N s ago", <strong>Problems only</strong> (hide healthy services) and <strong>Fullscreen</strong> (for a wall display). A 🔴 is added to the tab title when something is critical.</td></tr>
+<tr><td>Needs attention</td><td>Critical and warning items, worst first. Remedy commands can be copied with <span class="key">Copy</span>. Notices (uncommitted work, OS updates) are folded.</td></tr>
+<tr><td>Overview</td><td>A picture linking Internet → gateway → service tiles. Tile colour: green = OK, yellow = warning, red = critical. The flow speed of the lines follows traffic. The bottom row shows the VPS, security, remote hosts and receivers.</td></tr>
+<tr><td>Server resources</td><td>CPU, memory, swap and disk gauges with the last hour, network traffic and uptime.</td></tr>
+<tr><td>Services</td><td>Response time (last 30 min), processes, memory, restarts, 24 h traffic and 5xx.</td></tr>
+<tr><td>Security</td><td>secguard quarantines, banned IP count and 24 h events, vulnerabilities (secwatch), certificate days left, OS updates and watcher status.</td></tr>
+<tr><td>Commits / Traffic / Other</td><td>Repositories with uncommitted or unpushed work, per-site traffic (visitors are estimated without storing IPs), backup age, remote hosts, receivers and containers.</td></tr>
+</table>
+<p>Click a service tile or row to slide in its details (issues, response history, units, traffic, repository and log commands); on a phone it slides up from the bottom. Close with <span class="key">Esc</span> or by clicking outside. Values are collected by a small daemon on the server, <code>ezos-dashboard</code> (see <code>ops/dashboard/README.md</code> to install it).</p>
 
 <h2 id="menu">6. Hamburger menu (☰)</h2>
 <p>Opens when you press the <span class="key">☰</span> at the far right of the header.</p>

@@ -1,0 +1,40 @@
+[Unit]
+Description=EZOS ダッシュボードの値を集める係(資源・サービス・セキュリティ・コミット・アクセスを数秒ごとに JSON へ・AI は使わない)
+Documentation=file:/home/debian/EZOS/ops/dashboard/README.md
+After=network-online.target docker.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/python3 -I /usr/local/sbin/ezos-dashboard-collector.py
+Restart=always
+RestartSec=10
+# root で動く(root だけが読める記録・secguard の状態・docker を読むため)。読むだけなので書ける場所と権限を絞る
+RuntimeDirectory=ezos-dashboard
+RuntimeDirectoryMode=0750
+StateDirectory=ezos-dashboard
+StateDirectoryMode=0700
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictSUIDSGID=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+# 他人のファイルを読む・git を debian として動かす・出力をグループ debian にする、の分だけ
+CapabilityBoundingSet=CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_SETUID CAP_SETGID CAP_CHOWN
+Nice=10
+IOSchedulingClass=idle
+MemoryMax=200M
+CPUQuota=30%
+
+[Install]
+WantedBy=multi-user.target

@@ -1,6 +1,27 @@
 {
-  "current": "1.1.28",
+  "current": "1.2.0",
   "releases": [
+    {
+      "version": "1.2.0",
+      "date": "2026-12-04",
+      "notes": {
+        "ja": [
+          "NEW ダッシュボード: ヘッダーの 📊(または /dashboard)で、運用中の全サービスの健全性を絵と一覧で別タブにリアルタイム表示(見るだけ・AI は使わない)。全体の状態・要対応(戻し方のコマンドをコピー)・全体の様子(インターネット→入口→サービスの札、色で正常/注意/異常、線の流れでアクセス量)・サーバーの資源・サービス・セキュリティ・コミット・アクセス・その他。札を押すと詳細、問題のみ・全画面(壁掛け)にも対応。スマホ・日本語/英語/ヘブライ語対応",
+          "NEW ops/dashboard: 値を集める常駐プログラム ezos-dashboard(root・systemd で書ける場所と権限を絞る)。資源 5 秒・サービス 15〜30 秒・アクセス/secguard/受信機/バックアップ 60 秒・コミット 5 分・OS の更新 1 時間・証明書 6 時間。出力は集計した値だけ(IP・通知のトピック・鍵は入れない)。設定は /etc/ezos-dashboard.json(無ければ service-watchdog の設定から)",
+          "セキュリティ: git はリポジトリの持ち主(既定 debian)に切り替えて読むだけ・root や公開サービスの利用者では動かさない(設定に仕込んだコマンドの実行と secguard の隔離を防ぐ)。画面の文字はすべて文字列として入れ、CSP script-src 'self' のまま"
+        ],
+        "en": [
+          "NEW Dashboard: the 📊 button in the header (or /dashboard) opens a live, read-only view of the health of all the services you run, in a new tab, without using AI. Overall state, items needing attention (with copyable remedy commands), an overview picture (Internet → gateway → service tiles coloured by health, line flow by traffic), server resources, services, security, commits, traffic and more. Click a tile for details; problems-only and fullscreen (wall display) modes. Works on phones and in Japanese/English/Hebrew",
+          "NEW ops/dashboard: the ezos-dashboard collector daemon (root, with writable paths and capabilities restricted by systemd). Resources every 5 s, services every 15–30 s, traffic/secguard/receivers/backups every 60 s, commits every 5 min, OS updates hourly, certificates every 6 h. It writes aggregates only (no IPs, notification topics or keys). Configured by /etc/ezos-dashboard.json (falls back to the service-watchdog config)",
+          "Security: git runs read-only as the repository owner (debian by default), never as root or a public-service user (prevents config-injected commands and secguard quarantines). All page text is inserted as text; CSP stays script-src 'self'"
+        ],
+        "he": [
+          "חדש לוח מחוונים: הכפתור 📊 בכותרת (או ‎/dashboard) פותח בכרטיסייה חדשה תצוגה חיה לקריאה בלבד של תקינות כל השירותים שאתם מפעילים, ללא שימוש ב-AI. מצב כללי, פריטים שדורשים טיפול (עם פקודות תיקון להעתקה), תמונת מבט כולל (אינטרנט ← שער ← אריחי שירותים בצבעי תקינות, זרימה לפי תעבורה), משאבי השרת, שירותים, אבטחה, קומיטים, תעבורה ועוד. לחיצה על אריח לפרטים; מצבי בעיות בלבד ומסך מלא. מותאם לטלפון ולעברית/אנגלית/יפנית",
+          "חדש ops/dashboard: תהליך האיסוף ezos-dashboard (root, עם נתיבי כתיבה והרשאות מוגבלים ב-systemd). משאבים כל 5 שניות, שירותים כל 15–30 שניות, תעבורה/secguard/מקלטים/גיבויים כל 60 שניות, קומיטים כל 5 דקות, עדכוני מערכת כל שעה ותעודות כל 6 שעות. נכתבים רק ערכים מצטברים (ללא כתובות IP, נושאי התראות או מפתחות). הגדרות ב-‎/etc/ezos-dashboard.json (ואם אין, מהגדרות service-watchdog)",
+          "אבטחה: git רץ לקריאה בלבד בשם בעל המאגר (ברירת מחדל debian), לעולם לא כ-root או כמשתמש של שירות ציבורי (מונע הרצת פקודות דרך הגדרות והסגרים של secguard). כל טקסט בעמוד מוכנס כטקסט; ה-CSP נשאר script-src 'self'"
+        ]
+      }
+    },
     {
       "version": "1.1.28",
       "date": "2026-12-03",

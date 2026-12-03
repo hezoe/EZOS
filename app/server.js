@@ -342,6 +342,21 @@ function viewMode(req, res, url) {
   return m ? m[1] : auto;
 }
 
+/* ---------------- ダッシュボード(2026-12-04) ---------------- */
+
+// root で動く ops/dashboard/ezos-dashboard-collector.py が数秒ごとに書く。EZOS は読むだけ。
+const DASH_FILE = cfg.dashboardStatus || '/run/ezos-dashboard/status.json';
+const DASH_MAX_STREAMS = 8;
+const dashStreams = new Set();
+// 変わっていなければ false、読めなければ null、読めたら { mtime, body }。
+function dashRead(lastMtime) {
+  let st;
+  try { st = fs.statSync(DASH_FILE); } catch { return null; }
+  if (lastMtime !== undefined && st.mtimeMs === lastMtime) return false;
+  if (st.size > 4 * 1024 * 1024) return null;
+  try { return { mtime: st.mtimeMs, body: fs.readFileSync(DASH_FILE, 'utf8') }; } catch { return null; }
+}
+
 /* ---------------- 実行中チャットの管理 ---------------- */
 
 const running = new Map(); // convId -> { kill }
@@ -402,6 +417,15 @@ const server = http.createServer(async (req, res) => {
         return;
       }
       res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' }).end('manual not found');
+      return;
+    }
+
+    // ダッシュボード(2026-12-04): 運用しているサービスの健全性を絵で見せる(見るだけ・ログイン中のみ)。
+    // 値は root で動く ezos-dashboard-collector(ops/dashboard)が DASHBOARD_STATUS に書いた JSON を読むだけ(AI は使わない)。
+    if (p === '/dashboard' && req.method === 'GET') {
+      if (!isAuthed(req)) { res.writeHead(302, { Location: '/' }).end(); return; }
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(renderDashboard({ lang: langMode(req) }));
       return;
     }
 
@@ -727,6 +751,34 @@ const server = http.createServer(async (req, res) => {
       audit(req, 'passkey_delete', { passkey: String(body.id).slice(0, 8) });
       notifyAuth(`🗑 EZOS: パスキーを削除しました\n${authContextLines(req, { passkey: String(body.id).slice(0, 8) })}`, 'high');
       sendJson(res, 200, { ok: true });
+      return;
+    }
+
+    // ダッシュボードの値(collector の JSON をそのまま返す)。stream は SSE で変わるたびに押し出す
+    if (p === '/api/dashboard' && req.method === 'GET') {
+      const d = dashRead();
+      if (!d) { sendJson(res, 503, { error: 'no data', hint: 'ezos-dashboard-collector' }); return; }
+      res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+      res.end(d.body);
+      return;
+    }
+    if (p === '/api/dashboard/stream' && req.method === 'GET') {
+      if (dashStreams.size >= DASH_MAX_STREAMS) { sendJson(res, 429, { error: 'too many streams' }); return; }
+      res.writeHead(200, { 'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no' });
+      let last = -1, ticks = 0;
+      const push = () => {
+        const d = dashRead(last);
+        if (d === null) { if (ticks % 10 === 0) res.write('event: nodata\ndata: {}\n\n'); return; }
+        if (d === false) { if (ticks % 10 === 0) res.write(': ping\n\n'); return; }
+        last = d.mtime;
+        res.write(`data: ${d.body.replace(/\n/g, '')}\n\n`);
+      };
+      const timer = setInterval(() => { ticks++; push(); }, 2000);
+      // ログインの失効を拾えるよう 1 時間で切る(画面は自動でつなぎ直し、そのときに認証を確かめ直す)
+      const life = setTimeout(() => res.end(), 3600 * 1000);
+      dashStreams.add(res);
+      req.on('close', () => { clearInterval(timer); clearTimeout(life); dashStreams.delete(res); });
+      push();
       return;
     }
 
@@ -1337,6 +1389,7 @@ function renderPage({ authed, view, lang, hasCreds }) {
       <span id="conn-state" class="dot off" title="ターミナル接続状態" data-i18n-title="header.connState" data-tip="help.connState"></span>
       <div class="tb-actions">
         <button id="btn-reconnect" class="btn small" title="ページを再読込" data-i18n-title="header.reload" aria-label="再読込" hidden>🔄</button>
+        <a id="btn-dashboard" class="btn small" href="/dashboard" target="ezos-dashboard" rel="noopener" title="ダッシュボード" data-i18n-title="dash.open" data-tip="help.dashboard" aria-label="ダッシュボード" data-i18n-aria="dash.open">📊</a>
         <button id="btn-menu" class="btn small" title="メニュー" data-i18n-title="menu.title" data-tip="help.menu" aria-label="メニュー" data-i18n-aria="menu.open">☰</button>
       </div>
     </header>
@@ -1371,6 +1424,30 @@ ${authed ? termHtml : loginHtml}
 ${authed
     ? '<script src="/vendor/xterm.js"></script><script src="/vendor/addon-fit.js"></script><script src="/vendor/addon-clipboard.js"></script><script src="/vendor/addon-web-links.js"></script><script src="/assets/term.js"></script><script src="/assets/ezhl.js"></script><script src="/assets/ezeditor.js"></script><script src="/assets/ezbrowser.js"></script><script src="/assets/menu.js"></script>'
     : '<script src="/assets/app.js"></script>'}
+</body>
+</html>`;
+}
+
+// ダッシュボードのページ。中身は dashboard.js が /api/dashboard(/stream)から組み立てる(ここは枠だけ)。
+function renderDashboard({ lang }) {
+  const dir = isRTL(lang) ? 'rtl' : 'ltr';
+  return `<!doctype html>
+<html lang="${esc(lang)}" dir="${dir}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex, nofollow">
+<meta name="theme-color" content="#14161c">
+<title>EZOS Dashboard</title>
+<link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/assets/dashboard.css">
+</head>
+<body class="dash">
+<div id="dash-root"></div>
+<script type="application/json" id="ez-config">${JSON.stringify({ authed: true, view: 'dashboard', lang, home: '' }).replace(/</g, '\\u003c')}</script>
+<script src="/assets/boot.js"></script>
+<script src="/assets/i18n.js"></script>
+<script src="/assets/dashboard.js"></script>
 </body>
 </html>`;
 }

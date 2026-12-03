@@ -1,0 +1,34 @@
+{
+  "title": "EZOS Dashboard",
+  "gateway": { "name": "Caddy", "icon": "🚪", "container": "caddy" },
+  "groups": [
+    { "id": "public", "label": "Public services" },
+    { "id": "admin", "label": "Admin" },
+    { "id": "data", "label": "Data" }
+  ],
+  "services": [
+    {
+      "id": "web", "name": "Web app", "icon": "🌐", "group": "public",
+      "url": "https://app.example.com",
+      "watchdog": "web",
+      "units": ["web-app"],
+      "logs": ["app"],
+      "repo": "workspace/web-app"
+    },
+    {
+      "id": "api", "name": "API", "icon": "⚙️", "group": "public",
+      "probe": { "url": "http://127.0.0.1:3000/healthz", "min": 200, "max": 200, "substr": "" },
+      "containers": ["api"],
+      "logs": ["api"]
+    },
+    { "id": "ezos", "name": "EZOS", "icon": "🖥️", "group": "admin", "units": ["ezos"], "logs": ["ezos"], "repo": "EZOS" },
+    { "id": "db", "name": "PostgreSQL", "icon": "🐘", "group": "data", "containers": ["postgres"] }
+  ],
+  "watchers": ["secguard.service", "service-watchdog.timer", "secwatch.timer"],
+  "repos": [],
+  "repoScan": ["/home/debian"],
+  "gitUsers": ["debian"],
+  "secwatch": { "vps": "/home/debian/workspace/docs/security/secwatch/latest.json" },
+  "ognReceiversUrl": "",
+  "accessLogDir": "/home/debian/saas/caddy/data/logs"
+}
