@@ -11,7 +11,7 @@ CVE-2026-98432(受信機の IP オプションの件)のように、公表され
 | 受信機の Debian パッケージ(Raspbian bullseye) | 到達できる受信機から dpkg の状態ファイルを週 1 回取得 → debsecan | 受信機はクラブ LAN 内。修正は受信機側の更新で |
 | npm(EZOS / ogn-web / navlog / notam / Takikawa-WEB / flightlog / FEELDSCOPE webapp の lock) | OSV.dev | GitHub の Dependabot と二重。開発時のみの部品は (dev) 表示 |
 | Python(pip --user) | OSV.dev(PyPI) | |
-| docker コンテナ(Caddy / PostgreSQL の Alpine パッケージ) | OSV.dev(Alpine) | 対策はイメージの pull と up |
+| docker コンテナ(Caddy / PostgreSQL の Alpine パッケージ) | OSV.dev(Alpine) | 対策はイメージの組み立て直し(`build --pull --no-cache`)と up |
 | Node.js 本体 | nodejs.org の脆弱性フィード | 更新は nodesource の無人更新+node-refresh が行う |
 | Debian 公式以外の apt 配布元(Docker 社の docker-ce・containerd・compose/buildx、GitHub CLI など) | apt の更新一覧(apt-daily が 1 日 2 回取り直す)と配布元の URL | 自動更新も debsecan も対象外。**新しい版が出たら知らせるだけ**(前回知らせた版から変わったとき)。更新は夜に手で(docker の部品は docker の再起動で Caddy・FlightLog・PostgreSQL が数十秒止まる) |
 
@@ -19,6 +19,7 @@ CVE-2026-98432(受信機の IP オプションの件)のように、公表され
 1. 在庫 → 照合 → 新しい脆弱性(状態 `/var/lib/secwatch/state.json` に無いもの)を抽出
 2. 報告書 `docs/security/secwatch/YYYY-MM-DD_HHMM.md` と `latest.json`
 3. Debian の修正版を apt で適用(VPS のみ)。`SECWATCH_AUTO_DOCKER=1` のときは修正版のある Alpine コンテナのイメージも作り直す。apt・docker どちらの自動対策の結果も報告書の見出し「自動対策」と `latest.json`(`apt`/`docker` キー)に記録する
+   - docker は毎回 `--no-cache` で組み立て直す(2026-12-02)。`--pull` だけだと公式イメージが変わっていないときに前回の `apk upgrade` が使い回され、修正版を取り込まないまま入れ替えだけが起きる。組み立てに失敗したら入れ替えない。入れ替えた後に部品の版を取り直して OSV で照合し直し、「解消 busybox 1.37.0-r31→1.37.0-r32」「未解消 …」のように結果へ書く
 4. 新着があれば ntfy(高・重大があれば高優先)。通知には上位 6 件・自動対策・調査の要約・報告書の場所
 5. 高・重大の新着があれば Claude Code を無人で起動し(読み取りのツールだけ・変更しない)、露出・緩和策・恒久対策・緊急度を調べて報告書に追記、要約を通知
 
@@ -37,6 +38,9 @@ python3 /usr/local/bin/secwatch.py --refresh-receiver # 受信機の在庫を取
   導入直後の報告書は大きい(通知には件数と上位だけ)。
 - 無人の Claude 調査は提案まで。対策の適用(設定変更・更新)は EZOS から浩さんの指示で行う。
 - 自動 apt は Debian の修正版(stable / security)だけ。再起動が要る更新(カーネル等)は通知で知らせる。
+- 報告書の「修正版」は、使っている系列(Alpine:v3.24・npm の 8 系など)で今の版に当てはまるものだけを出す(2026-12-02)。
+  以前は全系列の修正版を並べて先頭 3 つに切っていたため、使っている系列の修正版が抜けることがあった。
+  その系列にまだ修正版が無いものは「まだ無い」と出し、docker の自動更新の対象にもしない。
 
 ## 別のホストの見張り(2026-11-20・JP1)
 

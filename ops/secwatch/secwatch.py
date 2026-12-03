@@ -66,6 +66,7 @@ NPM_LOCKS = os.environ.get("SECWATCH_NPM_LOCKS", " ".join([
 ALPINE_CONTAINERS = os.environ.get("SECWATCH_ALPINE_CONTAINERS", "saas-caddy saas-postgres").split()
 OSV_BATCH = "https://api.osv.dev/v1/querybatch"
 OSV_VULN = "https://api.osv.dev/v1/vulns/"
+OSV_QUERY = "https://api.osv.dev/v1/query"
 NODE_FEED = "https://nodejs.org/en/feed/vulnerability.xml"
 HIGH_LEVELS = ("critical", "high")
 
@@ -251,14 +252,28 @@ def osv_batch(queries):
     return out
 
 
+def osv_ids(eco, name, ver):
+    """1 部品だけを OSV で照合し、該当する脆弱性の ID の一覧を返す。照合に失敗したら None。"""
+    try:
+        body = json.dumps({"package": {"name": name, "ecosystem": eco}, "version": ver}).encode()
+        req = urllib.request.Request(OSV_QUERY, data=body, headers={"Content-Type": "application/json"})
+        res = json.loads(urllib.request.urlopen(req, timeout=30).read())
+        return [v["id"] for v in res.get("vulns", [])]
+    except Exception as e:
+        log(f"OSV query {name} {ver}: {e}")
+        return None
+
+
 def osv_detail(vid, cache):
-    if vid in cache:
-        return cache[vid]
+    # "affected"(系列ごとの修正版)を持たない古い控え(2026-12-02 より前)は取り直す
+    old = cache.get(vid)
+    if old and "affected" in old:
+        return old
     try:
         d = json.loads(urllib.request.urlopen(OSV_VULN + vid, timeout=30).read())
     except Exception as e:
         log(f"OSV detail {vid}: {e}")
-        return None
+        return old
     score = None
     for s in d.get("severity", []) or []:
         if s.get("type", "").startswith("CVSS_V3"):
@@ -271,18 +286,65 @@ def osv_detail(vid, cache):
     level = {"moderate": "medium"}.get(level, level)
     if level == "unknown" and score is not None:
         level = level_from_score(score)
-    fixed = []
+    # 修正版は系列(ecosystem: Alpine:v3.24・npm など)と範囲ごとに残す。並べ方は fixed_for が決める
+    fixed, affected = [], []
     for a in d.get("affected", []) or []:
+        pkg = a.get("package") or {}
+        ranges = []
         for rg in a.get("ranges", []) or []:
+            evs = []
             for ev in rg.get("events", []) or []:
-                if "fixed" in ev:
-                    fixed.append(ev["fixed"])
+                for k in ("introduced", "fixed", "last_affected"):
+                    if k in ev:
+                        evs.append([k, str(ev[k])])
+                        if k == "fixed":
+                            fixed.append(str(ev[k]))
+            if evs:
+                ranges.append(evs)
+        affected.append([str(pkg.get("ecosystem", "")), str(pkg.get("name", "")), ranges])
     aliases = d.get("aliases", []) or []
     cve = next((x for x in [vid] + aliases if x.startswith("CVE-")), None)
     info = {"id": vid, "cve": cve, "summary": (d.get("summary") or d.get("details") or "")[:160].replace("\n", " "),
-            "level": level, "score": score, "fixed": sorted(set(fixed))[:3]}
+            "level": level, "score": score, "fixed": sorted(set(fixed), key=_vkey), "affected": affected}
     cache[vid] = info
     return info
+
+
+def _vkey(v):
+    """版の大小を比べる鍵(数字は数値・英字は文字列として並べる)。系列の中で修正版を選ぶための目安。"""
+    return tuple((1, int(t)) if t.isdigit() else (0, t) for t in re.findall(r"\d+|[A-Za-z]+", str(v)))
+
+
+def fixed_for(info, eco, name, ver):
+    """今の版(ver)に当てはまる修正版の一覧を返す。空なら、この系列ではまだ修正版が無い。
+
+    OSV の勧告は系列ごとに修正版が違う(busybox は Alpine v3.21〜v3.24 で r15/r21/r31/r32、ws は 5〜8 系で
+    5.2.8/6.2.7/7.5.14/8.23.0)。以前は全系列の修正版を並べて先頭 3 つに切っていたため、使っている系列の
+    修正版が抜け、別の系列の版(r31)が修正版に見えていた(2026-12-02)。
+    """
+    aff = info.get("affected")
+    if not aff:
+        return list(info.get("fixed") or [])
+    nm = name.lower()
+    ents = [a for a in aff if a[0] == eco and a[1].lower() == nm] or [a for a in aff if a[0] == eco]
+    if not ents:
+        return list(info.get("fixed") or [])   # 系列が合わない勧告は、これまでどおり全部を出す
+    k = _vkey(ver)
+    hit, later, every = [], [], []
+    for _, _, ranges in ents:
+        for evs in ranges:
+            lo = None
+            for typ, v in evs:
+                if typ == "introduced":
+                    lo = v
+                elif typ == "fixed":
+                    every.append(v)
+                    if _vkey(v) > k:
+                        later.append(v)
+                        if lo is None or lo == "0" or _vkey(lo) <= k:
+                            hit.append(v)
+                    lo = None
+    return sorted(set(hit or later or every), key=_vkey)
 
 
 def npm_inventory():
@@ -338,20 +400,28 @@ def ubuntu_remote_inventory():
     return sorted(q)
 
 
+def alpine_packages(c):
+    """コンテナ c の Alpine の系列(OSV の ecosystem)と、入っている部品 [(名前, 版)]。"""
+    rel = subprocess.run(["sudo", "-n", "docker", "exec", c, "cat", "/etc/alpine-release"], capture_output=True, text=True, timeout=30).stdout.strip()
+    eco = "Alpine:v" + ".".join(rel.split(".")[:2])
+    out = subprocess.run(["sudo", "-n", "docker", "exec", c, "apk", "info", "-v"], capture_output=True, text=True, timeout=30).stdout
+    pkgs = []
+    for line in out.split():
+        parts = line.rsplit("-", 2)
+        if len(parts) == 3:
+            pkgs.append((parts[0], f"{parts[1]}-{parts[2]}"))
+    return eco, pkgs
+
+
 def alpine_inventory():
     q = []
     for c in ALPINE_CONTAINERS:
         try:
-            rel = subprocess.run(["sudo", "-n", "docker", "exec", c, "cat", "/etc/alpine-release"], capture_output=True, text=True, timeout=30).stdout.strip()
-            eco = "Alpine:v" + ".".join(rel.split(".")[:2])
-            out = subprocess.run(["sudo", "-n", "docker", "exec", c, "apk", "info", "-v"], capture_output=True, text=True, timeout=30).stdout
+            eco, pkgs = alpine_packages(c)
         except Exception as e:
             log(f"alpine {c}: {e}")
             continue
-        for line in out.split():
-            parts = line.rsplit("-", 2)
-            if len(parts) == 3:
-                q.append((f"docker:{c}", eco, parts[0], f"{parts[1]}-{parts[2]}"))
+        q += [(f"docker:{c}", eco, n, v) for n, v in pkgs]
     return q
 
 
@@ -447,27 +517,75 @@ DOCKER_COMPOSE_DIRS = {"saas-caddy": "/home/debian/saas/caddy", "saas-postgres":
 
 
 def apply_docker_updates(new):
-    """新しい Alpine の脆弱性に修正版があるコンテナは、イメージを pull して作り直す(数十秒の停止を伴うため既定は OFF)。"""
-    targets = sorted({f["source"].split(":", 1)[1] for f in new if f["source"].startswith("docker:") and f.get("fix_available")})
+    """新しい Alpine の脆弱性に修正版があるコンテナは、イメージを作り直して入れ替える(数秒〜数十秒の停止を伴うため既定は OFF)。
+
+    2026-12-02: build は --no-cache で毎回組み立て直す。--pull だけだと公式イメージが変わっていないときに
+    前回の apk upgrade の結果が使い回され、修正版を取り込まないまま入れ替えだけが起きていた(saas-postgres の
+    busybox が r31 のまま)。組み立てに失敗したら入れ替えない。入れ替えた後は部品の版を取り直して OSV で
+    照合し直し、解消したかどうかを結果に書く(報告書の「自動対策」と通知に載る)。
+    """
+    found = [f for f in new if f["source"].startswith("docker:") and f.get("fix_available")]
+    targets = sorted({f["source"].split(":", 1)[1] for f in found})
     targets = [t for t in targets if t in DOCKER_COMPOSE_DIRS]
     if not targets:
         return None
     if DRY or not AUTO_DOCKER:
-        return f"(適用せず・SECWATCH_AUTO_DOCKER=0) 修正版のあるコンテナ: {' '.join(targets)} → 各 compose dir で pull && up -d"
+        return f"(適用せず・SECWATCH_AUTO_DOCKER=0) 修正版のあるコンテナ: {' '.join(targets)} → 各 compose dir で build --pull --no-cache && up -d"
     results = []
     for t in targets:
         d = DOCKER_COMPOSE_DIRS[t]
         try:
-            # Dockerfile(FROM 公式 + apk upgrade)がある compose は build --pull で Alpine の修正版まで取り込む
+            # Dockerfile(FROM 公式 + apk upgrade)がある compose は組み立て直して Alpine の修正版まで取り込む
             if os.path.exists(os.path.join(d, "Dockerfile")):
-                subprocess.run(["sudo", "-n", "docker", "compose", "build", "--pull", "-q"], cwd=d, capture_output=True, timeout=900)
+                step = "build"
+                b = subprocess.run(["sudo", "-n", "docker", "compose", "build", "--pull", "--no-cache", "-q"],
+                                   cwd=d, capture_output=True, text=True, timeout=900)
             else:
-                subprocess.run(["sudo", "-n", "docker", "compose", "pull", "-q"], cwd=d, capture_output=True, timeout=600)
+                step = "pull"
+                b = subprocess.run(["sudo", "-n", "docker", "compose", "pull", "-q"], cwd=d, capture_output=True, text=True, timeout=600)
+            if b.returncode != 0:
+                err = (b.stderr or b.stdout or "").strip().splitlines()
+                results.append(f"{t}: {step} 失敗 rc={b.returncode}(入れ替えていない)" + (f" {err[-1][:160]}" if err else ""))
+                continue
             r = subprocess.run(["sudo", "-n", "docker", "compose", "up", "-d"], cwd=d, capture_output=True, text=True, timeout=300)
-            results.append(f"{t}: build/pull+up rc={r.returncode}")
+            if r.returncode != 0:
+                results.append(f"{t}: {step} 済み・up 失敗 rc={r.returncode}")
+                continue
+            results.append(f"{t}: {step}+up rc=0・" + docker_recheck(t, [f for f in found if f["source"] == f"docker:{t}"]))
         except Exception as e:
             results.append(f"{t}: 失敗 {e}")
     return "; ".join(results)
+
+
+def docker_recheck(c, found):
+    """入れ替えた後のコンテナ c の部品を取り直し、found(このコンテナの新着)がまだ該当するかを照合し直す。"""
+    try:
+        eco, pkgs = alpine_packages(c)
+    except Exception as e:
+        return f"確認できず({e})"
+    now = dict(pkgs)
+    done, still, unknown = set(), set(), set()
+    for f in found:
+        v = now.get(f["package"])
+        if v is None:
+            done.add(f"{f['package']}(部品が無くなった)")
+            continue
+        label = f"{f['package']} {f['version']}→{v}" if v != f["version"] else f"{f['package']} {v}"
+        ids = osv_ids(eco, f["package"], v)
+        if ids is None:
+            unknown.add(label)
+        elif f.get("osv_id") in ids:
+            still.add(label)
+        else:
+            done.add(label)
+    out = []
+    if done:
+        out.append("解消 " + ", ".join(sorted(done)))
+    if still:
+        out.append("未解消 " + ", ".join(sorted(still)) + "(Alpine の配布に修正版がまだ届いていない可能性)")
+    if unknown:
+        out.append("照合できず " + ", ".join(sorted(unknown)))
+    return "・".join(out) or "確認対象なし"
 
 
 # ── Claude Code による無人調査 ───────────────────────────────────────────
@@ -527,15 +645,17 @@ def main():
     # OSV
     queries = npm_inventory() + pip_inventory() + alpine_inventory() + ubuntu_remote_inventory()
     hits = osv_batch(queries)
+    eco_of = {(l, n, v): e for (l, e, n, v) in queries}
     log(f"OSV: {len(queries)} 部品 → 該当 {len(hits)} 部品")
     for (label, name, ver), ids in hits.items():
         for vid in ids:
             info = osv_detail(vid, vcache)
             if not info:
                 continue
+            fixed = fixed_for(info, eco_of.get((label, name, ver), ""), name, ver)
             findings.append({"source": label, "package": name, "version": ver, "id": info["cve"] or vid, "osv_id": vid,
                              "title": info["summary"], "level": info["level"], "score": info["score"],
-                             "remote": None, "fix_available": bool(info["fixed"]), "fixed_in": info["fixed"]})
+                             "remote": None, "fix_available": bool(fixed), "fixed_in": fixed})
 
     # 差分
     now_iso = t0.isoformat(timespec="minutes")
@@ -583,7 +703,7 @@ def main():
     if new:
         lines += ["## 新しい脆弱性", "", "| 区分 | 部品 | 版 | ID | 深刻度 | 修正版 | 内容 |", "|---|---|---|---|---|---|---|"]
         for f in sorted(new, key=lambda x: (x.get("score") or 0), reverse=True)[:200]:
-            fix = ", ".join(f.get("fixed_in") or []) or ("あり" if f.get("fix_available") else "-")
+            fix = ", ".join((f.get("fixed_in") or [])[:4]) or ("あり" if f.get("fix_available") else "まだ無い")
             lines.append(f"| {f['source']} | {f['package']} | {f['version']} | {f['id']} | {lv(f)}{'('+str(f.get('score'))+')' if f.get('score') else ''}{' 遠隔' if f.get('remote') else ''} | {fix} | {(f.get('title') or '')[:80].replace('|','/')} |")
         lines.append("")
     if node_new:

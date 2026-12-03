@@ -1,6 +1,24 @@
 {
-  "current": "1.1.26",
+  "current": "1.1.27",
   "releases": [
+    {
+      "version": "1.1.27",
+      "date": "2026-12-03",
+      "notes": {
+        "ja": [
+          "secwatch: docker イメージの自動更新を毎回キャッシュなしで組み立て直す(--no-cache)ようにした。以前は公式イメージが変わっていないと前回の apk upgrade が使い回され、修正版を取り込まないままコンテナの入れ替えだけが起きていた(2026-12-02 の saas-postgres の busybox)。組み立てに失敗したら入れ替えず、入れ替えた後は部品の版を取り直して照合し直し、『解消/未解消/照合できず』を報告書と通知に書く",
+          "secwatch: 報告書の『修正版』を、使っている系列(Alpine の版・npm のメジャー版など)で今の版に当てはまるものだけにした。以前は全系列の修正版を並べて先頭 3 つに切っていたため、使っている系列の修正版が抜けることがあった。その系列にまだ修正版が無いものは『まだ無い』と出し、docker の自動更新の対象にもしない"
+        ],
+        "en": [
+          "secwatch: the docker image auto-update now always rebuilds without cache (--no-cache). Previously, when the official base image had not changed, the cached apk upgrade layer was reused and containers were recreated without picking up the fix (saas-postgres busybox on 2026-12-02). If the build fails the container is not replaced; after replacement the package versions are re-read and re-checked, and 'fixed / not fixed / could not check' is written to the report and the notification",
+          "secwatch: the report's 'fixed in' column now lists only the fix that applies to the installed version in the series actually used (Alpine release, npm major version, etc.). Previously all series were listed and cut to the first three, so the relevant fix could be missing. If the series has no fix yet it shows 'none yet' and the docker auto-update is not triggered"
+        ],
+        "he": [
+          "secwatch: העדכון האוטומטי של תמונות docker בונה כעת תמיד מחדש ללא מטמון (‎--no-cache‎). בעבר, כשתמונת הבסיס הרשמית לא השתנתה, שכבת ה-apk upgrade השמורה נוצלה מחדש והמכולות הוחלפו בלי לקבל את התיקון (busybox ב-saas-postgres‏ ב-2026-12-02). אם הבנייה נכשלת המכולה אינה מוחלפת; לאחר ההחלפה גרסאות החבילות נקראות ונבדקות מחדש, והתוצאה 'תוקן / לא תוקן / לא ניתן לבדוק' נרשמת בדוח ובהתראה",
+          "secwatch: עמודת 'גרסה מתוקנת' בדוח מציגה כעת רק את התיקון החל על הגרסה המותקנת בסדרה שבשימוש בפועל (גרסת Alpine, גרסה ראשית של npm וכו'). בעבר הוצגו כל הסדרות וקוצרו לשלוש הראשונות, כך שהתיקון הרלוונטי עלול היה להיעדר. אם לסדרה אין עדיין תיקון מוצג 'אין עדיין' והעדכון האוטומטי של docker אינו מופעל"
+        ]
+      }
+    },
     {
       "version": "1.1.26",
       "date": "2026-11-27",
