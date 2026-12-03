@@ -106,6 +106,8 @@ rm -rf "$G"
 - 見るもの: WireGuard の最後の通信(`WG_STALE_SEC` より古い=VPN 切れ)・SSH で届くか・相手のサービス(is-active)・failed ユニット・ディスク・空きメモリ・相手側の DB バックアップの鮮度・公開 URL の L7(`REMOTE_HTTP`)。再起動待ちの更新は 1 回だけ知らせる。
 - 連続 `FAIL_THRESHOLD` 回の異常で 1 回知らせ、続けば `REMIND_SEC` ごとに念押し、戻れば回復を知らせる。サービス/URL の異常では、許したユニットだけを相手の入口で再起動する。
 - 相手の鍵は `from=<VPN のこちらの IP>,restrict,command="<入口>"` に絞る。入口が受け付けるのは `status`(読むだけ)と `restart <unit>`(相手側でも許可リストと 15 分の間隔を確かめる)だけ。シェルは渡さない。
+- **受け取っているデータの新しさ(2026-12-04)**: 相手の入口が `feed <名前> <最後の受信 秒前> <最後の Heartbeat 秒前> <24h 件数> <動いた端末> <端末の総数> <解釈失敗>` を出すとき、`REMOTE_FEEDS=("名前|feed 名|何の受信か|注意の秒|異常の秒")` で判定する。注意はふだんの宛先(priority default)、異常は至急の宛先(high)。-1(まだ受けていない)・-2(相手の DB を読めない)は判定しない(DB の停止は unit/healthz の見張りが知らせる)。
+- 相手の入口の出力は `$STATE_DIR/<名前>-status.txt`(root 600)に毎回残す。EZOS のダッシュボードが読む(集計値だけで秘密は入らない)。`site <名前> …` の行(相手が集計したアクセス)もダッシュボードのアクセスの表に並ぶ。
 - 設定の雛形は `remote-host-watch.conf.example`。実値(宛先・鍵・WireGuard の公開鍵)は `/etc/remote-host-watch.conf`(root 600)に置き、リポジトリに入れない。
 
 ## 運用コマンド

@@ -1,34 +1,122 @@
 {
   "title": "EZOS Dashboard",
-  "gateway": { "name": "Caddy", "icon": "🚪", "container": "caddy" },
+  "gateway": {
+    "name": "Caddy",
+    "icon": "🚪",
+    "container": "caddy"
+  },
   "groups": [
-    { "id": "public", "label": "Public services" },
-    { "id": "admin", "label": "Admin" },
-    { "id": "data", "label": "Data" }
+    {
+      "id": "public",
+      "label": "Public services",
+      "order": [
+        "web",
+        "api"
+      ]
+    },
+    {
+      "id": "data",
+      "label": "Data",
+      "order": [
+        "db"
+      ]
+    },
+    {
+      "id": "admin",
+      "label": "Admin"
+    }
   ],
   "services": [
     {
-      "id": "web", "name": "Web app", "icon": "🌐", "group": "public",
+      "id": "web",
+      "name": "Web app",
+      "icon": "🌐",
+      "group": "public",
       "url": "https://app.example.com",
       "watchdog": "web",
-      "units": ["web-app"],
-      "logs": ["app"],
+      "units": [
+        "web-app"
+      ],
+      "logs": [
+        "app"
+      ],
       "repo": "workspace/web-app"
     },
     {
-      "id": "api", "name": "API", "icon": "⚙️", "group": "public",
-      "probe": { "url": "http://127.0.0.1:3000/healthz", "min": 200, "max": 200, "substr": "" },
-      "containers": ["api"],
-      "logs": ["api"]
+      "id": "api",
+      "name": "API",
+      "icon": "⚙️",
+      "group": "public",
+      "probe": {
+        "url": "http://127.0.0.1:3000/healthz",
+        "min": 200,
+        "max": 200,
+        "substr": ""
+      },
+      "containers": [
+        "api"
+      ],
+      "logs": [
+        "api"
+      ]
     },
-    { "id": "ezos", "name": "EZOS", "icon": "🖥️", "group": "admin", "units": ["ezos"], "logs": ["ezos"], "repo": "EZOS" },
-    { "id": "db", "name": "PostgreSQL", "icon": "🐘", "group": "data", "containers": ["postgres"] }
+    {
+      "id": "ezos",
+      "name": "EZOS",
+      "icon": "🖥️",
+      "group": "admin",
+      "units": [
+        "ezos"
+      ],
+      "logs": [
+        "ezos"
+      ],
+      "repo": "EZOS"
+    },
+    {
+      "id": "db",
+      "name": "PostgreSQL",
+      "icon": "🐘",
+      "group": "data",
+      "containers": [
+        "postgres"
+      ]
+    }
   ],
-  "watchers": ["secguard.service", "service-watchdog.timer", "secwatch.timer"],
+  "watchers": [
+    "secguard.service",
+    "service-watchdog.timer",
+    "secwatch.timer"
+  ],
   "repos": [],
-  "repoScan": ["/home/debian"],
-  "gitUsers": ["debian"],
-  "secwatch": { "vps": "/home/debian/workspace/docs/security/secwatch/latest.json" },
+  "repoScan": [
+    "/home/debian"
+  ],
+  "gitUsers": [
+    "debian"
+  ],
+  "secwatch": {
+    "vps": "/home/debian/workspace/docs/security/secwatch/latest.json"
+  },
   "ognReceiversUrl": "",
-  "accessLogDir": "/home/debian/saas/caddy/data/logs"
+  "accessLogDir": "/home/debian/saas/caddy/data/logs",
+  "nodeGroups": {},
+  "links": [
+    {
+      "from": "api",
+      "to": "db",
+      "label": "DB"
+    },
+    {
+      "from": "web",
+      "to": "api",
+      "label": "REST API"
+    },
+    {
+      "from": "ezos",
+      "to": "@host:example",
+      "label": "SSH (admin)",
+      "chain": false
+    }
+  ]
 }

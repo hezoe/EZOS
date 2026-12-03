@@ -20,3 +20,9 @@ REMOTE_HOSTS=(
 REMOTE_HTTP=(
   "host1|app|https://app.example.com/healthz|200|200|\"status\":\"ok\"|my-app"
 )
+
+# 相手が外から受け取っているデータの新しさ(相手の入口が "feed <feed 名> <最後の受信 秒前> <最後の Heartbeat 秒前> <24h 件数> <動いた端末> <端末の総数> <解釈失敗>" を出すとき)
+# "名前|feed 名|何の受信か|注意の秒(ふだんの宛先)|異常の秒(至急の宛先)"
+REMOTE_FEEDS=(
+  "host1|vendor|取引先サーバーからの受信|72000|93600"
+)

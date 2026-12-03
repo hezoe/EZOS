@@ -98,6 +98,7 @@
     const a = Object.assign({ target: i.target }, i.args || {});
     if (a.since) a.ago = fmtAgo(Date.now() / 1000 - a.since);
     if (a.ageSec !== undefined) a.age = a.ageSec === null ? t('none') : fmtAgo(a.ageSec);
+    if (a.hbSec !== undefined) a.hb = a.hbSec === null ? t('none') : fmtAgo(a.hbSec);
     if (Array.isArray(a.checks)) a.checks = a.checks.join(', ');
     if (a.err && a.code === undefined) a.code = a.err;
     if (a.code === null || a.code === undefined) a.code = a.err || '–';
@@ -107,7 +108,11 @@
     const a = i.args || {};
     switch (i.code) {
       case 'quarantined': return `sudo secguard-release ${a.qname || i.target}`;
-      case 'unit_down': case 'watcher_down': return `sudo systemctl restart ${a.unit}`;
+      case 'unit_down': case 'watcher_down': {
+        const m = /^([A-Za-z0-9_.-]+):(.+)$/.exec(a.unit || '');   // 別ホストのユニット(<ホスト>:<ユニット>)
+        return m ? `ssh ${m[1]} sudo systemctl status ${m[2]}` : `sudo systemctl restart ${a.unit}`;
+      }
+      case 'feed_stale': case 'feed_parse_err': return 'sudo grep -h "^feed\\|^site" /var/lib/remote-host-watch/*-status.txt';
       case 'unit_failed': return `systemctl status ${a.unit}`;
       case 'container_down': return `sudo docker start ${a.container}`;
       case 'timer_stopped': return `sudo systemctl enable --now ${a.unit}`;
@@ -171,6 +176,13 @@
   }
 
   /* ---------- 各まとまり ---------- */
+  // その問題のサービスを使っている側(推移的)=影響を受けるもの
+  function impactOf(i) {
+    const node = i.code === 'receiver_offline' ? '@receivers' : i.code === 'remote_failing' ? '@host:' + i.target : i.target;
+    if (i.level === 'info' || !graph.name[node]) return null;
+    const ids = [...reach(node, 'inn')];
+    return ids.length ? el('span', { class: 'impact', text: t('impact', { names: ids.map((x) => graph.name[x]).join(', ') }) }) : null;
+  }
   function renderIssues() {
     const list = (data.issues || []);
     const main = list.filter((i) => i.level !== 'info'), info = list.filter((i) => i.level === 'info');
@@ -183,6 +195,7 @@
         el('span', { class: 'dot' }),
         el('span', { class: 'cat', text: t('cat.' + i.cat) }),
         el('span', { class: 'msg', text: issueText(i) }),
+        impactOf(i),
         hint ? el('span', { class: 'hint' }, el('code', { text: hint }), copyBtn(hint)) : null);
     };
     main.forEach((i) => ul.append(row(i)));
@@ -196,101 +209,232 @@
     return box;
   }
 
-  // 全体の絵: インターネット → 入口 → 公開サービス、その下に まとまり別のサービスと土台
+  /* ---------- つながり(依存)の表 ----------
+     data.links = [{from: 使う側, to: 使われる側, label}]。id はサービスの id、または土台の札 @vps / @security / @receivers / @host:<名前> */
+  let graph = { out: {}, inn: {}, level: {}, name: {} }, infraNodes = [], focusId = null;
+  function computeInfra() {
+    const d = data, r = d.resources || {}, sec = d.security || {}, o = d.others || {};
+    const resLv = worst((d.issues || []).filter((i) => i.cat === 'res' && i.level !== 'info').map((i) => i.level));
+    const secLv = worst((d.issues || []).filter((i) => i.cat === 'sec' && i.level !== 'info').map((i) => i.level));
+    const wOn = (d.watchers || []).filter((w) => w.active === 'active').length, wAll = (d.watchers || []).length;
+    const vr = o.vpnReceivers, og = o.ognReceivers;
+    const nodes = [
+      { id: '@vps', icon: '🖥️', name: t('vps'), lv: resLv, target: 'sec-res', lines: [`CPU ${r.cpu ?? '–'}%`, `${t('mem')} ${r.mem ? Math.round(r.mem.usedPct) : '–'}%`,
+        `${t('disk')} ${r.disks && r.disks[0] ? Math.round(r.disks[0].usedPct) : '–'}%`] },
+      { id: '@security', icon: '🛡️', name: t('security'), lv: secLv, target: 'sec-sec', lines: [t('quarantineN', { n: (sec.quarantine || []).length }),
+        t('bansN', { n: sec.bans ? sec.bans.active : '–' }), t('watchersN', { on: wOn, all: wAll })] },
+      ...(o.remoteHosts || []).map((h) => ({ id: '@host:' + h.name, icon: '🗄️', name: h.name, lv: h.failing.length ? 'crit' : 'ok', target: 'sec-etc',
+        lines: [h.failing.length ? t('failingN', { n: h.failing.length }) : t('checksOk', { n: Object.keys(h.checks).length })] })),
+    ];
+    if (vr || og) nodes.push({ id: '@receivers', icon: '📡', name: t('receivers'), lv: vr && vr.offline.some((x) => !x.quiet) ? 'warn' : 'ok', target: 'sec-etc',
+      lines: [vr ? t('vpnRecv', { on: vr.online, all: vr.online + vr.offline.length }) : null, og ? t('ognRecv', { on: og.online, all: og.total }) : null].filter(Boolean) });
+    return nodes;
+  }
+  function buildGraph() {
+    infraNodes = computeInfra();
+    const g = { out: {}, inn: {}, level: {}, name: {} };
+    for (const s of data.services || []) { g.level[s.id] = s.level; g.name[s.id] = s.name; }
+    for (const n of infraNodes) { g.level[n.id] = n.lv; g.name[n.id] = n.name; }
+    for (const l of data.links || []) { if (!g.name[l.from] || !g.name[l.to]) continue; (g.out[l.from] ||= []).push(l); (g.inn[l.to] ||= []).push(l); }
+    graph = g;
+  }
+  // 推移的にたどる。dir='out' は使っているもの(依存先)、'inn' は使われているもの(影響を受ける側)
+  // chain:false のつながり(管理用の VPN など、データの流れでないもの)は、起点に直接つながるときだけたどり、その先へは広げない
+  function reach(id, dir) {
+    const seen = new Set(), st = [[id, true]];
+    while (st.length) {
+      const [x, expand] = st.pop();
+      if (!expand) continue;
+      for (const l of graph[dir][x] || []) {
+        if (l.chain === false && x !== id) continue;
+        const y = dir === 'out' ? l.to : l.from;
+        if (y !== id && !seen.has(y)) { seen.add(y); st.push([y, l.chain !== false]); }
+      }
+    }
+    return seen;
+  }
+  const badIds = (ids) => [...ids].filter((x) => graph.level[x] === 'crit' || graph.level[x] === 'warn');
+
+  // 全体の絵: インターネット → 入口 → まとまり別のサービス(つながりを点線で)、その下に土台
   function tile(s) {
     const a = s.access || {}, p = s.probe || {};
     const rpm = (a.perMin || []).slice(-5).reduce((x, y) => x + y, 0) / 5;
+    const upBad = badIds(reach(s.id, 'out'));
     return el('button', { class: `tile ${lvClass(s.level)}`, type: 'button', 'data-svc': s.id, onclick: () => openDrawer(s.id),
-      title: `${s.name} — ${t('lvl.' + s.level)}` },
+      onmouseenter: () => setFocus(s.id), onfocus: () => setFocus(s.id), title: `${s.name} — ${t('lvl.' + s.level)}` },
       el('span', { class: 'tile-icon', text: s.icon || '⚙️' }),
       el('span', { class: 'tile-name', text: s.name }),
       el('span', { class: 'tile-state' }, el('span', { class: 'dot' }), t(s.quarantined ? 'state.quarantined' : 'lvl.' + s.level)),
       el('span', { class: 'tile-meta' },
+        s.feed && s.feed.lastRxSec !== undefined && s.feed.lastRxSec !== null ? el('span', { text: t('lastRx', { ago: fmtAgo(s.feed.lastRxSec) }) }) : null,
+        s.feed && s.feed.devTotal ? el('span', { text: t('feedDevices', { on: s.feed.devSeen24h ?? '–', all: s.feed.devTotal }) }) : null,
         p.ms !== undefined && p.ms !== null ? el('span', { text: p.ok ? `${p.ms} ms` : `✕ ${p.code || p.err || ''}` }) : null,
         a.total24h !== undefined ? el('span', { text: t('perDay', { n: fmtN(a.total24h) }) }) : null),
-      a.perMin ? spark(a.perMin, { w: 110, h: 22, fail: false, cls: 'tile-spark' }) : null,
+      upBad.length ? el('span', { class: 'tile-dep ' + lvClass(worst(upBad.map((x) => graph.level[x]))), text: t('depIssue', { names: upBad.map((x) => graph.name[x]).join(', ') }) }) : null,
+      // 受信の札は件数が少ないので 1 時間ごとの棒(24 時間)、ほかは 1 分ごとの線(60 分)
+      s.feed && a.perHour ? bars(a.perHour, { w: 110, h: 22 }) : a.perMin ? spark(a.perMin, { w: 110, h: 22, fail: false, cls: 'tile-spark' }) : null,
       el('span', { class: 'flow', dataset: { rpm: String(rpm), web: s.access ? '1' : '' } }));
   }
-  function infraNode(icon, name, lv, lines, target) {
-    return el('button', { class: `tile infra ${lvClass(lv)}`, type: 'button', onclick: () => { const x = document.getElementById(target); if (x) x.scrollIntoView({ behavior: 'smooth' }); } },
-      el('span', { class: 'tile-icon', text: icon }), el('span', { class: 'tile-name', text: name }),
-      el('span', { class: 'tile-state' }, el('span', { class: 'dot' }), t('lvl.' + lv)),
-      el('span', { class: 'tile-meta' }, ...lines.map((x) => el('span', { text: x }))));
+  function infraNode(n) {
+    const upBad = badIds(reach(n.id, 'out'));
+    return el('button', { class: `tile infra ${lvClass(n.lv)}`, type: 'button', 'data-node': n.id,
+      onmouseenter: () => setFocus(n.id), onfocus: () => setFocus(n.id),
+      onclick: () => { const x = document.getElementById(n.target); if (x) x.scrollIntoView({ behavior: 'smooth' }); } },
+      el('span', { class: 'tile-icon', text: n.icon }), el('span', { class: 'tile-name', text: n.name }),
+      el('span', { class: 'tile-state' }, el('span', { class: 'dot' }), t('lvl.' + n.lv)),
+      el('span', { class: 'tile-meta' }, ...n.lines.map((x) => el('span', { text: x }))),
+      upBad.length ? el('span', { class: 'tile-dep ' + lvClass(worst(upBad.map((x) => graph.level[x]))), text: t('depIssue', { names: upBad.map((x) => graph.name[x]).join(', ') }) }) : null);
   }
   function renderMap() {
     const d = data, svcs = d.services || [];
-    const vis = (s) => !onlyProblems || s.level !== 'ok';
     const groups = (d.groups && d.groups.length) ? d.groups : [{ id: 'public', label: t('grp.public') }];
+    const nodeGroups = d.nodeGroups || {};
     const gw = d.gateway || {};
     const gwC = (d.containers || []).find((c) => c.name === gw.container);
     const gwLv = !gw.container ? 'ok' : !gwC ? 'unknown' : gwC.state !== 'running' ? 'crit' : 'ok';
     const totalRpm = Object.values(d.access || {}).reduce((x, a) => x + (a.perMin || []).slice(-5).reduce((p, q) => p + q, 0) / 5, 0);
     const total24 = Object.values(d.access || {}).reduce((x, a) => x + (a.total24h || 0), 0);
     const map = el('div', { class: 'map' });
-    const net = el('div', { class: 'node net' }, el('span', { class: 'tile-icon', text: '🌐' }),
+    const net = el('div', { class: 'node net', onmouseenter: () => setFocus(null) }, el('span', { class: 'tile-icon', text: '🌐' }),
       el('span', { class: 'tile-name', text: t('internet') }),
       el('span', { class: 'tile-meta' }, el('span', { text: t('rpm', { n: totalRpm.toFixed(totalRpm < 10 ? 1 : 0) }) }), el('span', { text: t('perDay', { n: fmtN(total24) }) })));
-    const gate = el('div', { class: `node gate ${lvClass(gwLv)}` }, el('span', { class: 'tile-icon', text: gw.icon || '🚪' }),
+    const gate = el('div', { class: `node gate ${lvClass(gwLv)}`, onmouseenter: () => setFocus(null) }, el('span', { class: 'tile-icon', text: gw.icon || '🚪' }),
       el('span', { class: 'tile-name', text: gw.name || t('gateway') }),
       el('span', { class: 'tile-state' }, el('span', { class: 'dot' }), t('lvl.' + gwLv)));
     map.append(el('div', { class: 'lane lane-top' }, net), el('div', { class: 'lane lane-gate' }, gate));
+    // 「問題のみ」のときも、異常に関係する札(依存先・影響を受ける側)は残して相関が見えるようにする
+    let keep = null;
+    if (onlyProblems) {
+      keep = new Set();
+      for (const id of Object.keys(graph.level)) if (graph.level[id] !== 'ok') { keep.add(id); reach(id, 'out').forEach((x) => keep.add(x)); reach(id, 'inn').forEach((x) => keep.add(x)); }
+    }
+    const shown = (id) => !keep || keep.has(id);
+    const placed = new Set();
     for (const g of groups) {
-      const list = svcs.filter((s) => (s.group || 'public') === g.id && vis(s));
+      const order = g.order || [];
+      const pos = (id) => { const i = order.indexOf(id); return i < 0 ? 1e3 : i; };
+      const items = [
+        ...svcs.filter((s) => (s.group || 'public') === g.id).map((s) => ({ id: s.id, make: () => tile(s) })),
+        ...infraNodes.filter((n) => nodeGroups[n.id] === g.id).map((n) => ({ id: n.id, make: () => infraNode(n) })),
+      ].map((x, i) => ({ ...x, i, linked: !!(graph.out[x.id] || graph.inn[x.id]) }))
+        // つながりのある札を先に(下の段)。段は下から積む(wrap-reverse)ので、点線が他の札の裏を通らない
+        .sort((a, b) => (b.linked - a.linked) || (pos(a.id) - pos(b.id)) || (a.i - b.i));
+      items.forEach((x) => placed.add(x.id));
+      const list = items.filter((x) => shown(x.id));
       if (!list.length && onlyProblems) continue;
       const lane = el('div', { class: 'lane lane-group', dataset: { group: g.id } }, el('div', { class: 'lane-label', text: g.label || g.id }));
       const grid = el('div', { class: 'tiles' });
-      list.forEach((s) => grid.append(tile(s)));
+      list.forEach((x) => grid.append(x.make()));
       if (!list.length) grid.append(el('div', { class: 'empty', text: t('none') }));
       lane.append(grid); map.append(lane);
     }
-    // 土台: VPS・見張り・セキュリティ・別ホスト・受信機
-    const r = d.resources || {}, sec = d.security || {}, o = d.others || {};
-    const resLv = worst((d.issues || []).filter((i) => i.cat === 'res' && i.level !== 'info').map((i) => i.level));
-    const secLv = worst((d.issues || []).filter((i) => i.cat === 'sec' && i.level !== 'info').map((i) => i.level));
-    const wOn = (d.watchers || []).filter((w) => w.active === 'active').length, wAll = (d.watchers || []).length;
-    const rh = o.remoteHosts || [];
-    const rhLv = rh.some((h) => h.failing.length) ? 'crit' : rh.length ? 'ok' : 'unknown';
-    const vr = o.vpnReceivers, og = o.ognReceivers;
-    const rcLv = vr && vr.offline.some((x) => !x.quiet) ? 'warn' : 'ok';
-    const base = el('div', { class: 'tiles base' },
-      infraNode('🖥️', t('vps'), resLv, [`CPU ${r.cpu ?? '–'}%`, `${t('mem')} ${r.mem ? Math.round(r.mem.usedPct) : '–'}%`,
-        `${t('disk')} ${r.disks && r.disks[0] ? Math.round(r.disks[0].usedPct) : '–'}%`], 'sec-res'),
-      infraNode('🛡️', t('security'), secLv, [t('quarantineN', { n: (sec.quarantine || []).length }), t('bansN', { n: sec.bans ? sec.bans.active : '–' }),
-        t('watchersN', { on: wOn, all: wAll })], 'sec-sec'),
-      ...rh.map((h) => infraNode('🗄️', h.name, h.failing.length ? 'crit' : 'ok',
-        [h.failing.length ? t('failingN', { n: h.failing.length }) : t('checksOk', { n: Object.keys(h.checks).length })], 'sec-etc')),
-      (vr || og) ? infraNode('📡', t('receivers'), rcLv, [vr ? t('vpnRecv', { on: vr.online, all: vr.online + vr.offline.length }) : null,
-        og ? t('ognRecv', { on: og.online, all: og.total }) : null].filter(Boolean), 'sec-etc') : null);
+    const base = el('div', { class: 'tiles base' }, ...infraNodes.filter((n) => !placed.has(n.id)).map(infraNode));
     map.append(el('div', { class: 'lane lane-base' }, el('div', { class: 'lane-label', text: t('grp.base') }), base));
-    const wrap = el('div', { class: 'map-wrap' }, map);
-    const box = section('sec-map', t('sec.map'), wrap);
+    const wrap = el('div', { class: 'map-wrap', onmouseleave: () => setFocus(null) }, map);
+    const sample = (cls) => { const s = svgEl('svg', { class: 'legend-line', viewBox: '0 0 40 10', 'aria-hidden': 'true' });
+      s.append(svgEl('path', { d: 'M1 5H39', class: cls })); return s; };
+    const legend = el('div', { class: 'legend' },
+      el('span', null, sample('link lv-ok idle'), t('legendFlow')),
+      (d.links || []).length ? el('span', null, sample('dep lv-ok'), t('legendDep')) : null,
+      (d.links || []).some((l) => l.chain === false) ? el('span', null, sample('dep weak lv-ok'), t('legendWeak')) : null,
+      (d.links || []).length ? el('span', { class: 'legend-hint', text: t('legendHover') }) : null);
+    const box = section('sec-map', t('sec.map'), wrap, legend);
     requestAnimationFrame(() => drawLinks(wrap, map));
     return box;
   }
-  // つながりの線(入口 → 各サービス・インターネット → 入口)。流れの速さはアクセス量
+
+  // 線: 入口からのアクセス(破線・流れの速さ=量)と、サービス間のつながり(点線・矢印の先=使われる側・色=使われる側の状態)
   function drawLinks(wrap, map) {
     wrap.querySelectorAll('svg.links').forEach((x) => x.remove());
     const box = map.getBoundingClientRect();
     if (!box.width) return;
     const s = svgEl('svg', { class: 'links', width: box.width, height: box.height, viewBox: `0 0 ${box.width} ${box.height}` });
-    const c = (e, side) => { const r = e.getBoundingClientRect(); return [r.left - box.left + r.width / 2, side === 'top' ? r.top - box.top : r.bottom - box.top]; };
-    const line = (a, b, cls, rpm) => {
+    const rel = (e) => { const r = e.getBoundingClientRect(); return { l: r.left - box.left, t: r.top - box.top, w: r.width, h: r.height, r: r.right - box.left, b: r.bottom - box.top, cx: r.left - box.left + r.width / 2 }; };
+    const line = (a, b, cls, rpm, to) => {
       const my = (a[1] + b[1]) / 2;
       const p = svgEl('path', { d: `M${a[0]} ${a[1]} C${a[0]} ${my} ${b[0]} ${my} ${b[0]} ${b[1]}`, class: 'link ' + cls });
+      if (to) p.dataset.to = to;
       const dur = rpm > 0 ? Math.max(0.6, Math.min(8, 8 / Math.log2(2 + rpm))) : 0;
       if (dur) p.style.animationDuration = dur + 's'; else p.classList.add('idle');
       s.append(p);
     };
     const net = map.querySelector('.net'), gate = map.querySelector('.gate');
     const totalRpm = [...map.querySelectorAll('.flow')].reduce((x, f) => x + Number(f.dataset.rpm || 0), 0);
-    if (net && gate) line(c(net, 'bottom'), c(gate, 'top'), 'lv-ok', totalRpm);
+    if (net && gate) { const a = rel(net), b = rel(gate); line([a.cx, a.b], [b.cx, b.t], 'lv-ok', totalRpm); }
     // 入口(Caddy)を通るもの(アクセス記録のあるサービス)だけ線を引く
-    if (gate) map.querySelectorAll('.lane-group .tile').forEach((tl) => {
+    if (gate) { const g = rel(gate); map.querySelectorAll('.lane-group .tile[data-svc]').forEach((tl) => {
       if (!tl.querySelector('.flow')?.dataset.web) return;
-      const lv = (tl.className.match(/lv-\w+/) || ['lv-ok'])[0];
-      line(c(gate, 'bottom'), c(tl, 'top'), lv, Number(tl.querySelector('.flow')?.dataset.rpm || 0));
-    });
+      const lv = (tl.className.match(/lv-\w+/) || ['lv-ok'])[0], r = rel(tl);
+      line([g.cx, g.b], [r.cx, r.t], lv, Number(tl.querySelector('.flow')?.dataset.rpm || 0), tl.dataset.svc);
+    }); }
+    // つながり(依存)
+    const defs = svgEl('defs');
+    for (const lv of ['ok', 'warn', 'crit', 'info', 'unknown']) {
+      const m = svgEl('marker', { id: 'dep-arrow-' + lv, viewBox: '0 0 10 10', refX: '8', refY: '5', markerWidth: '7', markerHeight: '7', orient: 'auto-start-reverse', class: 'mk lv-' + lv });
+      m.append(svgEl('path', { d: 'M0 1L9 5L0 9z' })); defs.append(m);
+    }
+    s.append(defs);
+    const find = (id) => map.querySelector(id.startsWith('@') ? `[data-node="${CSS.escape(id)}"]` : `.tile[data-svc="${CSS.escape(id)}"]`);
+    const edges = [];
+    for (const l of data.links || []) {
+      const ea = find(l.from), eb = find(l.to);
+      if (!ea || !eb) continue;
+      const A = rel(ea), B = rel(eb);
+      // 位置関係: 下へ / 上へ / 同じ段(つながりのある札は段の一番下に並ぶので、下に弧を描く)
+      const kind = B.t >= A.b - 4 ? 'down' : B.b <= A.t + 4 ? 'up' : 'row';
+      edges.push({ l, A, B, kind, sa: kind === 'up' ? 't' : 'b', sb: kind === 'down' ? 't' : 'b' });
+    }
+    // 同じ札の同じ辺に複数つながるときは、相手の位置の順に少しずつずらす
+    const slots = {};
+    const slot = (id, side, other, e) => { (slots[id + side] ||= []).push({ other, e }); };
+    edges.forEach((e) => { slot(e.l.from, e.sa, e.B.cx, e); slot(e.l.to, e.sb, e.A.cx, e); });
+    const off = new Map();
+    for (const list of Object.values(slots)) {
+      list.sort((x, y) => x.other - y.other);
+      list.forEach((x, i) => off.set(x, (i - (list.length - 1) / 2)));
+    }
+    const offOf = (id, side, e) => { const list = slots[id + side]; const x = list.find((y) => y.e === e); return off.get(x) || 0; };
+    for (const e of edges) {
+      const { A, B, l } = e;
+      const ax = A.cx + offOf(l.from, e.sa, e) * Math.min(34, A.w * 0.18), bx = B.cx + offOf(l.to, e.sb, e) * Math.min(34, B.w * 0.18);
+      const ay = e.sa === 'b' ? A.b : A.t, by = e.sb === 'b' ? B.b + 2 : B.t - 2;
+      let c1, c2;
+      if (e.kind === 'row') { const h = Math.min(44, 20 + Math.abs(bx - ax) * 0.08); c1 = [ax, ay + h]; c2 = [bx, by + h]; }
+      else { const my = (ay + by) / 2; c1 = [ax, my]; c2 = [bx, my]; }
+      const lv = graph.level[l.to] || 'unknown';
+      const p = svgEl('path', { d: `M${ax} ${ay} C${c1[0]} ${c1[1]} ${c2[0]} ${c2[1]} ${bx} ${by}`, class: `dep lv-${lv}${lv === 'crit' || lv === 'warn' ? ' alert' : ''}${l.chain === false ? ' weak' : ''}`,
+        'marker-end': `url(#dep-arrow-${lv})` });
+      p.dataset.from = l.from; p.dataset.to = l.to;
+      s.append(p);
+      if (l.label) {
+        const mx = (ax + 3 * c1[0] + 3 * c2[0] + bx) / 8, my = (ay + 3 * c1[1] + 3 * c2[1] + by) / 8;
+        const tx = svgEl('text', { x: mx.toFixed(1), y: (my + 4).toFixed(1), class: `dep-label lv-${lv}`, 'text-anchor': 'middle' });
+        tx.textContent = l.label; tx.dataset.from = l.from; tx.dataset.to = l.to;
+        s.append(tx);
+      }
+    }
     map.prepend(s);
+    applyFocus(map);
+  }
+  // 札にポインタを乗せたら、つながっているもの(推移的に・両方向)だけを強調する
+  function setFocus(id) {
+    if (focusId === id) return;
+    focusId = id;
+    const m = document.querySelector('.map'); if (m) applyFocus(m);
+  }
+  function applyFocus(map) {
+    const f = focusId && graph.name[focusId] && map.querySelector(focusId.startsWith('@') ? `[data-node="${CSS.escape(focusId)}"]` : `.tile[data-svc="${CSS.escape(focusId)}"]`) ? focusId : null;
+    map.classList.toggle('focus', !!f);
+    map.querySelectorAll('.hl').forEach((e) => e.classList.remove('hl'));
+    if (!f) return;
+    const up = reach(f, 'out'), down = reach(f, 'inn'), rel = new Set([f, ...up, ...down]);
+    map.querySelectorAll('[data-svc],[data-node]').forEach((e) => { if (rel.has(e.dataset.svc || e.dataset.node)) e.classList.add('hl'); });
+    // 線は「f からたどれる道」にあるものだけ(f より上流どうし・下流どうしの線)
+    map.querySelectorAll('svg.links .dep, svg.links .dep-label').forEach((e) => {
+      const a = e.dataset.from, b = e.dataset.to;
+      if ((a === f || up.has(a)) && up.has(b) || (b === f || down.has(b)) && down.has(a)) e.classList.add('hl');
+    });
+    map.querySelectorAll('svg.links .link').forEach((e) => { if (e.dataset.to === f) e.classList.add('hl'); });
   }
 
   function renderResources() {
@@ -324,14 +468,15 @@
       const p = s.probe, a = s.access, u = s.units || [], c = s.containers || [];
       const mem = u.reduce((x, y) => x + (y.memMB || 0), 0);
       const restarts = u.reduce((x, y) => x + (y.restarts || 0), 0);
+      const localU = u.some((x) => !x.remote);
       tb.append(el('tr', { class: lvClass(s.level), onclick: () => openDrawer(s.id) },
         el('td', { class: 'nm' }, el('span', { class: 'ico', text: s.icon || '⚙️' }), s.name),
         el('td', null, el('span', { class: 'dot' }), t(s.quarantined ? 'state.quarantined' : 'lvl.' + s.level)),
         el('td', null, p ? el('span', { class: 'resp' }, p.ok ? `${p.ms} ms` : `✕ ${p.code || p.err || ''}`, spark(p.hist, { w: 70, h: 16 })) : '–'),
-        el('td', { class: 'proc' }, ...u.map((x) => el('span', { class: 'chip ' + (x.active === 'active' ? 'ok' : 'bad'), text: x.id.replace(/\.service$/, '') })),
+        el('td', { class: 'proc' }, ...u.map((x) => el('span', { class: 'chip ' + (x.active === 'active' ? 'ok' : 'bad'), text: (x.remote ? x.remote + ': ' : '') + x.id.replace(/\.service$/, '') })),
           ...c.map((x) => el('span', { class: 'chip ' + (x.state === 'running' ? 'ok' : 'bad'), text: '🐳 ' + x.name }))),
-        el('td', { text: u.length ? `${fmtN(mem)} MB` : '–' }),
-        el('td', { text: u.length ? fmtN(restarts) : '–' }),
+        el('td', { text: localU ? `${fmtN(mem)} MB` : '–' }),
+        el('td', { text: localU ? fmtN(restarts) : '–' }),
         el('td', null, a ? el('span', { class: 'acc' }, fmtN(a.total24h), bars(a.perHour, { w: 60, h: 14 })) : '–'),
         el('td', { text: a ? fmtN(a.err5xx24h) : '–' }),
         el('td', null, s.url ? el('a', { href: s.url, target: '_blank', rel: 'noopener', onclick: (e) => e.stopPropagation(), title: s.url }, '↗') : null)));
@@ -401,12 +546,17 @@
     return box;
   }
 
+  // アクセス記録の名前 → そのアクセスを使っているサービスの名前(無ければ記録の名前のまま)
+  function siteName(site) {
+    const s = (data.services || []).find((x) => (x.logs || []).includes(site));
+    return s ? s.name : site;
+  }
   function renderAccess() {
     const acc = Object.entries(data.access || {}).filter(([, a]) => a.total24h > 0).sort((x, y) => y[1].total24h - x[1].total24h);
     const box = section('sec-acc', t('sec.acc'));
     const tb = el('tbody');
     acc.forEach(([site, a]) => tb.append(el('tr', { class: a.err5xx10m >= 20 ? 'lv-warn' : '' },
-      el('td', { class: 'nm', text: site }), el('td', { text: fmtN(a.total24h) }), el('td', { text: fmtN(a.visitors24h) }),
+      el('td', { class: 'nm' }, siteName(site), siteName(site) !== site ? el('small', { text: ` ${site}` }) : null), el('td', { text: fmtN(a.total24h) }), el('td', { text: fmtN(a.visitors24h) }),
       el('td', { text: fmtN(a.err5xx24h) }), el('td', null, bars(a.perHour, { w: 160, h: 22 })), el('td', null, spark(a.perMin, { w: 120, h: 22, fail: false })))));
     box.append(el('p', { class: 'sub', text: t('accNote') }), el('div', { class: 'scroll-x' }, el('table', { class: 'acc' },
       el('thead', null, el('tr', null, ...['col.site', 'col.req24', 'col.visitors', 'col.err5xx', 'col.hourly', 'col.minutely'].map((k) => el('th', { text: t(k) })))), tb)));
@@ -454,9 +604,29 @@
     if (s.url) dr.append(el('p', null, el('a', { href: s.url, target: '_blank', rel: 'noopener', text: s.url + ' ↗' })));
     if (issues.length) dr.append(el('ul', { class: 'issues' }, ...issues.map((i) => { const h = issueHint(i);
       return el('li', { class: lvClass(i.level) }, el('span', { class: 'dot' }), el('span', { class: 'msg', text: issueText(i) }), h ? el('span', { class: 'hint' }, el('code', { text: h }), copyBtn(h)) : null); })));
+    const uses = graph.out[s.id] || [], usedBy = graph.inn[s.id] || [];
+    if (uses.length || usedBy.length) {
+      const item = (id, label, arrow) => { const lv = graph.level[id] || 'unknown';
+        return el('li', { class: lvClass(lv) + (id.startsWith('@') ? '' : ' link-item'), onclick: id.startsWith('@') ? null : () => openDrawer(id) },
+          el('span', { class: 'dot' }), el('b', { text: `${arrow} ${graph.name[id] || id}` }), ' ', el('small', { text: t('lvl.' + lv) + (label ? ` · ${label}` : '') })); };
+      dr.append(el('h4', { text: '🔗 ' + t('relations') }));
+      if (uses.length) dr.append(el('p', { class: 'sub', text: t('uses') }), el('ul', { class: 'rel' }, ...uses.map((l) => item(l.to, l.label, '→'))));
+      if (usedBy.length) dr.append(el('p', { class: 'sub', text: t('usedBy') }), el('ul', { class: 'rel' }, ...usedBy.map((l) => item(l.from, l.label, '←'))));
+    }
     if (p) dr.append(el('h4', { text: t('respHist') }), el('p', { class: 'sub', text: p.ok ? t('respNow', { ms: p.ms, code: p.code }) : t('respFail', { code: p.code || p.err || '' }) }),
       spark(p.hist, { w: 320, h: 40 }));
-    for (const u of s.units || []) dr.append(el('h4', { text: '⚙️ ' + u.id }), el('dl', null,
+    const f = s.feed;
+    if (f) dr.append(el('h4', { text: '📨 ' + t('feedSection', { label: f.label || '' }) }), el('dl', null,
+      el('dt', { text: t('feedLastRx') }), el('dd', { class: f.level === 'crit' ? 'bad' : f.level === 'warn' ? 'warn' : '', text: f.lastRxSec === null || f.lastRxSec === undefined ? '–' : fmtAgo(f.lastRxSec) }),
+      el('dt', { text: t('feedLastHb') }), el('dd', { text: f.lastHbSec === null || f.lastHbSec === undefined ? '–' : fmtAgo(f.lastHbSec) }),
+      el('dt', { text: t('feedRx24') }), el('dd', { text: fmtN(f.rx24h) }),
+      el('dt', { text: t('feedDevicesLabel') }), el('dd', { text: f.devTotal ? `${f.devSeen24h ?? '–'} / ${f.devTotal}` : '–' }),
+      el('dt', { text: t('feedParseErr') }), el('dd', { class: f.parseErr24h ? 'warn' : '', text: fmtN(f.parseErr24h) })),
+    el('p', { class: 'sub', text: t('feedRule', { warn: t('hoursN', { n: Math.round(f.warnSec / 3600) }), crit: t('hoursN', { n: Math.round(f.critSec / 3600) }) }) }));
+    for (const u of (s.units || []).filter((x) => x.remote)) dr.append(el('h4', { text: `⚙️ ${u.remote}: ${u.id}` }),
+      el('p', { class: 'sub', text: `${t('col.state')}: ${u.active}${u.stale ? ' · ' + t('remoteStale') : ''}` }),
+      el('div', { class: 'hint' }, el('code', { text: `ssh ${u.remote} sudo journalctl -u ${u.id} -n 100` }), copyBtn(`ssh ${u.remote} sudo journalctl -u ${u.id} -n 100`)));
+    for (const u of (s.units || []).filter((x) => !x.remote)) dr.append(el('h4', { text: '⚙️ ' + u.id }), el('dl', null,
       el('dt', { text: t('col.state') }), el('dd', { text: `${u.active} (${u.sub})` }),
       el('dt', { text: t('activeSince') }), el('dd', { text: u.since || '–' }),
       el('dt', { text: t('col.mem') }), el('dd', { text: u.memMB !== null ? `${fmtN(u.memMB)} MB` : '–' }),
@@ -465,7 +635,7 @@
     el('div', { class: 'hint' }, el('code', { text: `journalctl -u ${u.id} -n 100` }), copyBtn(`journalctl -u ${u.id} -n 100`)));
     for (const c of s.containers || []) dr.append(el('h4', { text: '🐳 ' + c.name }), el('p', { class: 'sub', text: `${c.state} · ${c.status}` }),
       el('div', { class: 'hint' }, el('code', { text: `sudo docker logs --tail 100 ${c.name}` }), copyBtn(`sudo docker logs --tail 100 ${c.name}`)));
-    if (a) dr.append(el('h4', { text: t('sec.acc') }), el('p', { class: 'sub', text: t('accLine', { n: fmtN(a.total24h), v: fmtN(a.visitors24h), e: fmtN(a.err5xx24h) }) }),
+    if (a) dr.append(el('h4', { text: f ? t('feedPushes') : t('sec.acc') }), el('p', { class: 'sub', text: t(f ? 'pushLine' : 'accLine', { n: fmtN(a.total24h), v: fmtN(a.visitors24h), e: fmtN(a.err5xx24h), e4: fmtN(a.err4xx24h) }) }),
       el('div', { class: 'chart-h' }, el('span', { text: t('col.hourly') })), bars(a.perHour, { w: 320, h: 40 }),
       el('div', { class: 'chart-h' }, el('span', { text: t('col.minutely') })), spark(a.perMin, { w: 320, h: 40, fail: false }));
     const repo = (data.commits || []).find((c) => s.repo && c.name === s.repo);
@@ -483,6 +653,7 @@
     renderHeader();
     if (!data) return;
     const y = window.scrollY;
+    buildGraph();
     const b = hdr.body; b.textContent = '';
     b.append(renderIssues(), renderMap(), renderResources(), renderServices(), renderSecurity(), renderCommits(), renderAccess(), renderOthers());
     window.scrollTo(0, y);

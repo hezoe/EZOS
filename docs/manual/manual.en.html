@@ -255,6 +255,7 @@
 <tr><td>Security</td><td>secguard quarantines, banned IP count and 24 h events, vulnerabilities (secwatch), certificate days left, OS updates and watcher status.</td></tr>
 <tr><td>Commits / Traffic / Other</td><td>Repositories with uncommitted or unpushed work, per-site traffic (visitors are estimated without storing IPs), backup age, remote hosts, receivers and containers.</td></tr>
 </table>
+<p>Dependencies between services are drawn as <strong>dotted arrows</strong> (the arrow points to what is used; colour = its health; the label says what flows). Hover a tile to highlight only what is connected. When a dependency fails, tiles show “⚠ Depends on” and issues show “Affects: …”. Services on another server (e.g. JP1) and the freshness of data it receives (last received, device count) are shown the same way.</p>
 <p>Click a service tile or row to slide in its details (issues, response history, units, traffic, repository and log commands); on a phone it slides up from the bottom. Close with <span class="key">Esc</span> or by clicking outside. Values are collected by a small daemon on the server, <code>ezos-dashboard</code> (see <code>ops/dashboard/README.md</code> to install it).</p>
 
 <h2 id="menu">6. Hamburger menu (☰)</h2>

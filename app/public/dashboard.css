@@ -90,6 +90,7 @@ svg.links { position: absolute; inset: 0; pointer-events: none; overflow: visibl
 .tile-state { grid-area: state; font-size: 12px; color: var(--dim); display: flex; align-items: center; }
 .tile-meta { grid-area: meta; display: flex; flex-wrap: wrap; gap: 2px 10px; font-size: 11.5px; color: var(--dim); margin-top: 6px; }
 .tile .tile-spark { grid-area: spark; width: 100%; height: 22px; margin-top: 4px; }
+.tile > svg.bars { grid-area: spark; width: 100%; height: 22px; margin-top: 4px; }
 .tile .flow { display: none; }
 .node { cursor: default; width: auto; min-width: 180px; }
 .node.net { --c: var(--accent); border-radius: 40px; padding: 10px 22px; }
@@ -184,7 +185,36 @@ details.timeline time { color: var(--dim); font-variant-numeric: tabular-nums; }
   .node { min-width: 0; }
   .drawer { top: auto; height: 82vh; width: 100vw; border-radius: 14px 14px 0 0; border-inline-start: 0; border-top: 1px solid var(--line); }
   .hint code { max-width: 70vw; }
+  .dep-label { display: none; }   /* 狭い画面では線と矢印だけ(関係は札を押した詳細の「つながり」で見る) */
 }
+
+/* サービス間のつながり(点線・矢印の先=使われる側・色=使われる側の状態) */
+.dep { fill: none; stroke: color-mix(in srgb, var(--c) 80%, var(--text)); stroke-width: 2; stroke-dasharray: 0.1 6; stroke-linecap: round; opacity: .85; transition: opacity .15s, stroke-width .15s; }
+.dep.alert { stroke-width: 2.6; animation: depflow 1s linear infinite; }
+.dep.weak { stroke-width: 1.4; stroke-dasharray: 0.1 4; opacity: .55; }
+.lane-group .tiles { flex-wrap: wrap-reverse; }
+@keyframes depflow { to { stroke-dashoffset: -12.2; } }
+.mk path { fill: color-mix(in srgb, var(--c) 80%, var(--text)); }
+.dep-label { font-size: 11px; fill: var(--dim); paint-order: stroke; stroke: var(--panel); stroke-width: 4px; stroke-linejoin: round; transition: opacity .15s; }
+.dep-label.lv-crit, .dep-label.lv-warn { fill: var(--c); font-weight: 600; }
+.tile-dep { grid-column: 1 / -1; font-size: 11.5px; color: var(--c); margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.impact { font-size: 12px; color: var(--dim); border: 1px dashed var(--line); border-radius: 5px; padding: 0 6px; }
+/* 札にポインタを乗せたとき: つながっているものだけを強調 */
+.map.focus .tile:not(.hl) { opacity: .28; }
+.map.focus svg.links .dep:not(.hl), .map.focus svg.links .dep-label:not(.hl), .map.focus svg.links .link:not(.hl) { opacity: .08; }
+.map.focus .dep.hl { stroke-width: 3; opacity: 1; }
+.map.focus .dep-label.hl { fill: var(--text); font-weight: 600; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; margin-top: 10px; font-size: 12px; color: var(--dim); }
+.legend > span { display: inline-flex; align-items: center; gap: 6px; }
+.legend-line { width: 40px; height: 10px; overflow: visible; }
+.legend-line .link { animation: none; }
+.legend-line .dep { animation: none; }
+.legend-hint { font-style: italic; }
+ul.rel { list-style: none; margin: 0 0 6px; padding: 0; display: grid; gap: 4px; font-size: 13px; }
+ul.rel li { display: flex; align-items: center; gap: 2px; padding: 4px 8px; border-radius: 6px; background: var(--card); border-inline-start: 3px solid var(--c); }
+ul.rel li.link-item { cursor: pointer; }
+ul.rel li.link-item:hover { background: color-mix(in srgb, var(--accent) 12%, var(--card)); }
+@media (prefers-reduced-motion: reduce) { .dep.alert { animation: none !important; } }
 
 /* 色の段階(札・計器・小さな札・全体の印の既定色より後に置いて上書きする) */
 .lv-crit { --c: var(--crit); } .lv-warn { --c: var(--warn); } .lv-ok { --c: var(--ok); }

@@ -1,6 +1,30 @@
 {
-  "current": "1.2.0",
+  "current": "1.2.1",
   "releases": [
+    {
+      "version": "1.2.1",
+      "date": "2026-12-04",
+      "notes": {
+        "ja": [
+          "NEW ダッシュボード: サービス間のつながりを点線と矢印で表示(矢印の先=使われる側・色=その状態・何をやり取りしているかのラベル)。札にポインタを乗せるとつながっているものだけを強調。依存先が異常なら札に「⚠ 依存先」、要対応に「影響: 〜」。詳細に「つながり」。管理用のつながり(chain:false)は影響を先へ広げない",
+          "NEW ダッシュボード: 別ホストのサービス(remote)と受け取っているデータの新しさ(feed)を表示。別ホストが集計したアクセスもほかのサイトと同じグラフ・表に並ぶ",
+          "NEW remote-host-watch: 別ホストが受け取っているデータの新しさを REMOTE_FEEDS で判定(注意=ふだんの宛先・異常=至急の宛先)。相手の入口の出力を状態ファイルに残す",
+          "FIX ダッシュボード: 訪問者の推計が集める係の再起動で 0 に戻っていたのを、塩付きハッシュを引き継いで続くように"
+        ],
+        "en": [
+          "NEW Dashboard: dependencies between services are drawn as dotted arrows (arrow points to what is used, colour = its health, label = what flows). Hovering a tile highlights only what is connected. A failing dependency adds “⚠ Depends on” to tiles and “Affects: …” to issues; details show connections. Management links (chain:false) do not pass impact on",
+          "NEW Dashboard: services on remote hosts (remote) and the freshness of data they receive (feed). Traffic aggregated on the remote host appears with the same graphs and table as other sites",
+          "NEW remote-host-watch: judges the freshness of data a remote host receives via REMOTE_FEEDS (warning = normal topic, critical = urgent topic) and keeps the remote status output in a state file",
+          "FIX Dashboard: the visitor estimate no longer resets to 0 when the collector restarts (salted hashes are carried over)"
+        ],
+        "he": [
+          "חדש לוח מחוונים: תלויות בין שירותים מוצגות כחצים מנוקדים (החץ מצביע על מה שבשימוש, הצבע = מצבו, תווית = מה עובר). ריחוף מעל אריח מדגיש רק את מה שמחובר. תלות תקולה מוסיפה “⚠ תלוי ב” לאריחים ו“משפיע על” לבעיות; בפרטים מוצגים הקשרים. קשרי ניהול (chain:false) אינם מעבירים השפעה",
+          "חדש לוח מחוונים: שירותים בשרתים מרוחקים (remote) ועדכניות הנתונים שהם מקבלים (feed). תעבורה שנאספה בשרת המרוחק מוצגת באותם גרפים וטבלה כמו אתרים אחרים",
+          "חדש remote-host-watch: בודק את עדכניות הנתונים ששרת מרוחק מקבל דרך REMOTE_FEEDS (אזהרה = נושא רגיל, תקלה = נושא דחוף) ושומר את פלט המצב בקובץ מצב",
+          "תיקון לוח מחוונים: הערכת המבקרים כבר לא מתאפסת כשהאוסף מופעל מחדש (הגיבובים המומלחים נשמרים)"
+        ]
+      }
+    },
     {
       "version": "1.2.0",
       "date": "2026-12-04",

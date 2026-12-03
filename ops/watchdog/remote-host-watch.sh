@@ -4,6 +4,9 @@
 #   - 相手の入口(authorized_keys の command= で「状態を出す/決めたユニットを再起動する」だけに絞った鍵)で
 #     サービス・failed ユニット・ディスク・メモリ・相手側の DB バックアップの鮮度
 #   - 公開 URL の L7(HTTP ステータス・本文)
+#   - 相手が受け取っているデータの新しさ(REMOTE_FEEDS・入口の「feed <名前> <最後の受信 秒前> …」の行。2026-12-04)
+#     注意(warn 秒以上)はふだんの宛先、異常(crit 秒以上)は至急の宛先へ。入口の出力は $STATE_DIR/<名前>-status.txt に残す
+#     (ダッシュボードが読む。集計値だけで秘密は入らない)
 # 連続 FAIL_THRESHOLD 回の異常で ntfy に 1 回知らせ、ユニット/URL に対応するユニットは相手の入口で再起動する
 # (同じユニットは相手側で 15 分に 1 回まで)。異常が続けば REMIND_SEC ごとに念押し、戻れば回復を知らせる。
 # 設置: /usr/local/bin/remote-host-watch.sh (root) / 設定: /etc/remote-host-watch.conf(実値・非公開)
@@ -20,6 +23,7 @@ CONF="${1:-/etc/remote-host-watch.conf}"
 : "${STATE_DIR:=/var/lib/remote-host-watch}"; : "${FAIL_THRESHOLD:=3}"; : "${REMIND_SEC:=21600}"
 : "${CURL_TIMEOUT:=10}"; : "${WG_STALE_SEC:=180}"
 : "${DISK_WARN_PCT:=90}"; : "${MEM_AVAIL_WARN_MB:=200}"; : "${BACKUP_MAX_AGE_SEC:=93600}"
+[ -n "${REMOTE_FEEDS+x}" ] || REMOTE_FEEDS=()
 mkdir -p "$STATE_DIR"; chmod 700 "$STATE_DIR"
 now() { date +%s; }
 stamp() { date '+%F %T %Z'; }
@@ -41,9 +45,9 @@ agent() {
     -o UserKnownHostsFile=/home/debian/.ssh/known_hosts "$dest" "$*" </dev/null 2>/dev/null
 }
 
-# item <名前> <キー> <異常 0/1> <何が> <詳細> [再起動するユニット]
+# item <名前> <キー> <異常 0/1> <何が> <詳細> [再起動するユニット] [通知の重さ(既定 high)]
 item() {
-  local hn="$1" key="$1-$2" bad="$3" what="$4" det="$5" unit="${6:-}"
+  local hn="$1" key="$1-$2" bad="$3" what="$4" det="$5" unit="${6:-}" prio="${7:-high}"
   local cf="$STATE_DIR/$key.count" af="$STATE_DIR/$key.alert" c last
   if [ "$bad" = 0 ]; then
     echo 0 > "$cf"
@@ -62,7 +66,7 @@ $(stamp)" default white_check_mark
     [ $(( $(now) - last )) -ge "$REMIND_SEC" ] || return
     now > "$af"
     notify "remote-watch: $hn $2 still DOWN" "🔴 $hn: $what がまだ異常です。($det)
-$(stamp)" high rotating_light
+$(stamp)" "$prio" rotating_light
     return
   fi
   local extra=""
@@ -72,8 +76,8 @@ $(stamp)" high rotating_light
     log "ACTION $key restart $unit"
   fi
   now > "$af"
-  notify "remote-watch: $hn $2 DOWN" "🔴 $hn: $what が異常です($FAIL_THRESHOLD 回連続)。($det)$extra
-$(stamp)" high rotating_light
+  notify "remote-watch: $hn $2 DOWN" "$([ "$prio" = high ] && echo 🔴 || echo 🟡) $hn: $what が異常です($FAIL_THRESHOLD 回連続)。($det)$extra
+$(stamp)" "$prio" "$([ "$prio" = high ] && echo rotating_light || echo warning)"
 }
 
 wg_age() {   # wg_age <IF> <公開鍵>: 最後のハンドシェイクからの秒数(-1=なし)
@@ -90,6 +94,7 @@ for rec in "${REMOTE_HOSTS[@]}"; do
 
   st=$(agent "$DEST" "$KEY" status); REACH=0
   grep -q '^uptime ' <<< "$st" && REACH=1
+  [ "$REACH" = 1 ] && { umask 077; printf '%s\n' "$st" > "$STATE_DIR/$HN-status.txt.tmp" && mv -f "$STATE_DIR/$HN-status.txt.tmp" "$STATE_DIR/$HN-status.txt"; }
   item "$HN" ssh $(( 1 - REACH )) "SSH(監視の入口)" "$wgdet"
 
   if [ "$REACH" = 1 ]; then
@@ -113,6 +118,17 @@ for rec in "${REMOTE_HOSTS[@]}"; do
       [ -e "$rf" ] || { : > "$rf"; notify "remote-watch: $HN reboot pending" "ℹ $HN: 再起動を待っている更新があります(カーネル等)。都合のよい時間に再起動してください。
 $(stamp)" low information_source; }
     else rm -f "$rf"; fi
+    # 受け取っているデータの新しさ: REMOTE_FEEDS の "名前|feed 名|何の受信か|注意の秒|異常の秒"
+    for fr in "${REMOTE_FEEDS[@]}"; do
+      IFS='|' read -r fh fname flabel fwarn fcrit <<< "$fr"
+      [ "$fh" = "$HN" ] || continue
+      read -r _ _ fage fhb fn24 fdev fdevall _ < <(grep "^feed $fname " <<< "$st")
+      # -1=まだ一度も受けていない・-2=相手の DB を読めなかった(DB の停止は unit/healthz の見張りが知らせる)→判定しない
+      [ -n "${fage:-}" ] && [ "$fage" -ge 0 ] 2>/dev/null || continue
+      fdet="最後の受信 $(( fage / 3600 ))時間$(( fage % 3600 / 60 ))分前・24時間 ${fn24:-?} 件・動いた端末 ${fdev:-?}/${fdevall:-?}$([ "${fhb:--1}" -ge 0 ] 2>/dev/null && echo "・最後の Heartbeat $(( fhb / 3600 ))時間前")"
+      item "$HN" "feed-$fname-warn" "$([ "$fage" -ge "$fwarn" ] && echo 1 || echo 0)" "$flabel(しばらく届いていない)" "$fdet" "" default
+      item "$HN" "feed-$fname" "$([ "$fage" -ge "$fcrit" ] && echo 1 || echo 0)" "$flabel(送り込みが止まった疑い)" "$fdet" "" high
+    done
   fi
 done
 
