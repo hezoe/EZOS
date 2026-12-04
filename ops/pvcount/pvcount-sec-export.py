@@ -19,6 +19,7 @@ from collections import Counter
 SRC_DIR = "/var/lib/secguard"
 STATUS = "/run/ezos-dashboard/status.json"
 DASH_CONF = "/etc/ezos-dashboard.json"
+REMOTE_DIR = "/var/lib/remote-host-watch"   # 別ホストの入口の出力(<名前>-status.txt)。pages/bans の行を取り込む
 PAGE_KEEP_DAYS = 30        # ページごとの件数を日ごとに残す日数
 PAGE_MAX_PER_DAY = 80      # 1 日に数える別々のページ数の上限(超えた分は「(その他)」)
 PAGE_MAX_BYTES = 30 * 1024 * 1024   # 1 回の実行で読むログの上限
@@ -42,7 +43,40 @@ def write_json(path, obj):
     os.replace(tmp, path)
 
 
-def export_sites(now):
+def remote_extras(now):
+    """別ホストの入口の出力から pages(人気ページ)と bans(ホスト別の遮断)の行を取り込む(2026-12-04)。
+    形: pages <サービスid> <ページ|件数> … / bans <ホスト名> <日:件数,…>。1 日より古い出力は使わない。"""
+    pages, bans = {}, {}
+    for fp in glob.glob(os.path.join(REMOTE_DIR, "*-status.txt")):
+        try:
+            if now - os.path.getmtime(fp) > 86400:
+                continue
+            with open(fp, encoding="utf-8", errors="replace") as f:
+                lines = f.read().splitlines()[:300]
+        except OSError:
+            continue
+        for line in lines:
+            f2 = line.split()
+            if len(f2) >= 3 and f2[0] == "pages" and re.fullmatch(r"[A-Za-z0-9_.-]{1,40}", f2[1]):
+                top = []
+                for tok in f2[2:27]:
+                    p, _, n = tok.rpartition("|")
+                    if p and n.isdigit():
+                        top.append([p[:80], int(n)])
+                if top:
+                    pages[f2[1]] = {"top30": top}
+            elif len(f2) == 3 and f2[0] == "bans" and re.fullmatch(r"[A-Za-z0-9.-]{1,60}", f2[1]):
+                dd = {}
+                for tok in f2[2].split(",")[:70]:
+                    d, _, n = tok.partition(":")
+                    if re.fullmatch(r"\d{4}-\d{2}-\d{2}", d) and n.isdigit():
+                        dd[d] = int(n)
+                if dd:
+                    bans[f2[1].lower()] = {"days": dd, "total": sum(dd.values())}
+    return pages, bans
+
+
+def export_sites(now, extra_pages=None):
     """公開サイトごとの今の様子(24h)と、日ごと(時間の内訳つき)の積み上げ。
     形: hist[sid] = {"days": {日: {"h": [時計の1時間ごとの件数×24], "u": 人数(その日の24h窓の最大)}},
                      "months": {"YYYY-MM": 窓(KEEP_DAYS)から出た日の合計}, "lastTs": 前回の積み上げ時刻}
@@ -113,7 +147,7 @@ def export_sites(now):
         if logs and log_dir:
             count_pages(h, os.path.join(log_dir, logs[0] + ".access.log"), now)
     write_json(HIST, hist)
-    pages_out = {}
+    pages_out = dict(extra_pages or {})   # 別ホストから届いた人気ページ(jp1model1 など)
     for sid, h in hist.items():
         tops = Counter()
         for dd2 in (h.get("pg") or {}).get("days", {}).values():
@@ -210,12 +244,19 @@ def main():
         active = sum(1 for v in bans.values() if isinstance(v, dict) and v.get("until", 0) > now)
     except (OSError, ValueError):
         pass
+    # 別ホスト(JP1 など)の入口の出力から、人気ページとホスト別の遮断を取り込む
+    r_pages, r_bans = remote_extras(now)
+    for hname, v in r_bans.items():
+        cur = by_site.setdefault(hname, {"days": {}, "total": 0})
+        for d, n in v["days"].items():
+            cur["days"][d] = cur["days"].get(d, 0) + n
+        cur["total"] += v["total"]
     out = {"updated": int(now), "daysBans": dict(days), "reasons": dict(reasons.most_common(20)),
            "active": active, "recent": recent[:12], "bySite": by_site}
     os.makedirs(OUT_DIR, exist_ok=True)
     os.chmod(OUT_DIR, 0o755)
     write_json(OUT, out)
-    export_sites(now)
+    export_sites(now, r_pages)
 
 
 if __name__ == "__main__":

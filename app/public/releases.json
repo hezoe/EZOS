@@ -1,6 +1,21 @@
 {
-  "current": "1.2.6",
+  "current": "1.2.7",
   "releases": [
+    {
+      "version": "1.2.7",
+      "date": "2026-12-04",
+      "notes": {
+        "ja": [
+          "NEW /stats: 別ホスト(JP1)のページごとのアクセスと攻撃の数も同等に収集。相手の入口の出力(pages/bans の行)を既存の監視経路(CATVPN・2 分ごと)から取り込む(新しい口・秘密なし)。JP1 地図のページに自動遮断のグラフ、セキュリティのサイト別に JP1 の 2 ホストが加わる"
+        ],
+        "en": [
+          "NEW /stats: per-page access and attack counts from remote hosts (JP1) are now collected equally, piggybacking on the existing monitoring channel (pages/bans lines; no new endpoint, no credentials)"
+        ],
+        "he": [
+          "NEW ‎/stats: עמודים והתקפות גם ממארחים מרוחקים (JP1) דרך ערוץ הניטור הקיים"
+        ]
+      }
+    },
     {
       "version": "1.2.6",
       "date": "2026-12-04",
