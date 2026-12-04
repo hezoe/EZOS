@@ -88,7 +88,8 @@ app/public/dashboard.js + dashboard.css(ブラウザ)
 | `title` | 上の帯に出す名前 |
 | `gateway` | 入口の札(`name`・`icon`・`container`=その状態を見るコンテナ) |
 | `groups` | まとまりの並び(`id`・`label`・`order`=その中の札の並び。サービスの id か土台の札の id) |
-| `nodeGroups` | 土台の札をまとまりに入れる(例 `{"@receivers": "receiver"}`)。土台の札の id は `@vps`・`@security`・`@receivers`・`@host:<別ホスト名>` |
+| `nodeGroups` | 土台の札をまとまりに入れる(例 `{"@receivers": "receiver"}`)。土台の札の id は `@vps`・`@security`・`@receivers`・`@host:<別ホスト名>`。別ホスト(VPS の土台)はまとまりに入れず土台の段に置き、その上で動くサービスを `links` でつなぐのが推奨 |
+| `hostNames` | 土台の札の表示名(例 `{"@vps": "MAIN-VPS", "example": "EXAMPLE-VPS"}`)。キーは `@vps`(この VPS)または別ホスト名。無ければホスト名のまま表示 |
 | `links[]` | サービス間のつながり `{from: 使う側, to: 使われる側, label: 何を, chain}`。`chain: false` は管理用の VPN などデータの流れでないもの(影響は直接つながる札だけにとどめ、その先へ広げない・細い点線) |
 | `services[]` | `id`・`name`・`icon`・`group`・`url`・`desc`・`watchdog`(service-watchdog の名前・既定は id)・`probe`(`url`・`min`・`max`・`substr`。無ければ watchdog の http を使う)・`units`・`containers`・`logs`(Caddy の `<名前>.access.log` の名前)・`repo`(/home/debian からの相対) |
 | `services[].remote` | 別ホストのサービス(REMOTE_HOSTS の名前)。ローカルのユニットは見ず、`remoteUnits`(相手の入口の `unit` 行)で状態を出す。応答は `probe` で直接確かめる |

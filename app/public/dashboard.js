@@ -214,16 +214,17 @@
   let graph = { out: {}, inn: {}, level: {}, name: {} }, infraNodes = [], focusId = null;
   function computeInfra() {
     const d = data, r = d.resources || {}, sec = d.security || {}, o = d.others || {};
+    const hn = d.hostNames || {};   // 土台の札の表示名(設定の hostNames。"@vps"=このVPS、別ホストはホスト名で)
     const resLv = worst((d.issues || []).filter((i) => i.cat === 'res' && i.level !== 'info').map((i) => i.level));
     const secLv = worst((d.issues || []).filter((i) => i.cat === 'sec' && i.level !== 'info').map((i) => i.level));
     const wOn = (d.watchers || []).filter((w) => w.active === 'active').length, wAll = (d.watchers || []).length;
     const vr = o.vpnReceivers, og = o.ognReceivers;
     const nodes = [
-      { id: '@vps', icon: '🖥️', name: t('vps'), lv: resLv, target: 'sec-res', lines: [`CPU ${r.cpu ?? '–'}%`, `${t('mem')} ${r.mem ? Math.round(r.mem.usedPct) : '–'}%`,
+      { id: '@vps', icon: '🖥️', name: hn['@vps'] || t('vps'), lv: resLv, target: 'sec-res', lines: [`CPU ${r.cpu ?? '–'}%`, `${t('mem')} ${r.mem ? Math.round(r.mem.usedPct) : '–'}%`,
         `${t('disk')} ${r.disks && r.disks[0] ? Math.round(r.disks[0].usedPct) : '–'}%`] },
       { id: '@security', icon: '🛡️', name: t('security'), lv: secLv, target: 'sec-sec', lines: [t('quarantineN', { n: (sec.quarantine || []).length }),
         t('bansN', { n: sec.bans ? sec.bans.active : '–' }), t('watchersN', { on: wOn, all: wAll })] },
-      ...(o.remoteHosts || []).map((h) => ({ id: '@host:' + h.name, icon: '🗄️', name: h.name, lv: h.failing.length ? 'crit' : 'ok', target: 'sec-etc',
+      ...(o.remoteHosts || []).map((h) => ({ id: '@host:' + h.name, icon: '🗄️', name: hn[h.name] || h.name, lv: h.failing.length ? 'crit' : 'ok', target: 'sec-etc',
         lines: [h.failing.length ? t('failingN', { n: h.failing.length }) : t('checksOk', { n: Object.keys(h.checks).length })] })),
     ];
     if (vr || og) nodes.push({ id: '@receivers', icon: '📡', name: t('receivers'), lv: vr && vr.offline.some((x) => !x.quiet) ? 'warn' : 'ok', target: 'sec-etc',

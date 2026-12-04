@@ -180,6 +180,13 @@ class Conf:
         return {k: str(v)[:20] for k, v in ng.items() if isinstance(k, str) and k.startswith("@") and self.NODE_ID.fullmatch(k)} \
             if isinstance(ng, dict) else {}
 
+    def host_names(self):
+        """土台の札の表示名 {"@vps": "EZOS-VPS1", "jp1": "JP1-VPS"}。キーは "@vps" か別ホスト名。"""
+        hn = self.dash.get("hostNames") or {}
+        return {str(k)[:41]: str(v)[:30] for k, v in hn.items()
+                if isinstance(k, str) and isinstance(v, str) and (k == "@vps" or re.fullmatch(r"[A-Za-z0-9_.-]{1,40}", k))} \
+            if isinstance(hn, dict) else {}
+
     def build_services(self):
         """画面に出すサービス。/etc/ezos-dashboard.json の services が正。無い項目は service-watchdog の SERVICES から補う。"""
         wd = {}
@@ -1014,7 +1021,7 @@ def build(conf, access_tail):
         "level": level, "counts": {k: sum(1 for i in issues if i["level"] == k) for k in ("crit", "warn", "info")},
         "issues": issues[:200],
         "resources": dict(S["res"], hist={"cpu": h["cpu"].v, "mem": h["mem"].v, "rx": h["rx"].v, "tx": h["tx"].v, "stepSec": 30}),
-        "groups": conf.groups(), "nodeGroups": conf.node_groups(), "links": conf.links(),
+        "groups": conf.groups(), "nodeGroups": conf.node_groups(), "links": conf.links(), "hostNames": conf.host_names(),
         "gateway": conf.dash.get("gateway"),
         "services": services, "watchers": watchers,
         "containers": S["containers"],

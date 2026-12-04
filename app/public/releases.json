@@ -1,6 +1,24 @@
 {
-  "current": "1.2.1",
+  "current": "1.2.2",
   "releases": [
+    {
+      "version": "1.2.2",
+      "date": "2026-12-04",
+      "notes": {
+        "ja": [
+          "CHG ダッシュボード: 別ホスト(VPS の土台)の札はサービスの段でなく土台の段に置き、その上で動くサービスを「稼働する土台」の点線でつなぐ構成を推奨に(README・例を更新)",
+          "NEW ダッシュボード: 土台の札に表示名を付けられる設定 hostNames を追加(\"@vps\"=この VPS・別ホストはホスト名で指定)"
+        ],
+        "en": [
+          "CHG Dashboard: remote-host (VPS) tiles now belong in the base lane, with the services running on them connected by dotted \"runs on\" links (README and example updated)",
+          "NEW Dashboard: new hostNames setting gives base tiles display names (\"@vps\" = this VPS, remote hosts by host name)"
+        ],
+        "he": [
+          "CHG לוח המחוונים: אריח של שרת מרוחק (VPS) שייך כעת לשורת התשתית, והשירותים שרצים עליו מחוברים אליו בקו מקווקו",
+          "NEW לוח המחוונים: הגדרה חדשה hostNames נותנת שמות תצוגה לאריחי התשתית"
+        ]
+      }
+    },
     {
       "version": "1.2.1",
       "date": "2026-12-04",

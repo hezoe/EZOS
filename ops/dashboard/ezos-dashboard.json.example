@@ -101,6 +101,10 @@
   "ognReceiversUrl": "",
   "accessLogDir": "/home/debian/saas/caddy/data/logs",
   "nodeGroups": {},
+  "hostNames": {
+    "@vps": "MAIN-VPS",
+    "example": "EXAMPLE-VPS"
+  },
   "links": [
     {
       "from": "api",
