@@ -38,7 +38,11 @@ def write_json(path, obj):
 
 
 def export_sites(now):
-    """公開サイトごとの今の様子(24h)と、日ごとの閲覧数の積み上げ。"""
+    """公開サイトごとの今の様子(24h)と、日ごと(時間の内訳つき)の積み上げ。
+    形: hist[sid] = {"days": {日: {"h": [時計の1時間ごとの件数×24], "u": 人数(その日の24h窓の最大)}},
+                     "months": {"YYYY-MM": 窓(KEEP_DAYS)から出た日の合計}, "lastTs": 前回の積み上げ時刻}
+    積み上げは perMin(直近60分の1分ごと)を前回からの分だけ、その分が属する時計の1時間に足す(正確な振り分け)。
+    15 分より長く止まっていた分(60 分超)は数えられない(概算)。"""
     try:
         with open(STATUS, encoding="utf-8") as f:
             st = json.load(f)
@@ -52,6 +56,7 @@ def export_sites(now):
     if not isinstance(hist, dict):
         hist = {}
     today = jst_day(now)
+    now_m = int(now // 60)
     sites = []
     for s in st.get("services", []):
         if s.get("group") != "public":
@@ -65,22 +70,38 @@ def export_sites(now):
                       "total24h": int(a.get("total24h") or 0), "visitors24h": int(a.get("visitors24h") or 0),
                       "err5xx24h": int(a.get("err5xx24h") or 0), "err4xx24h": int(a.get("err4xx24h") or 0),
                       "perHour": [int(x) for x in (a.get("perHour") or [])][-24:]})
-        # 日ごとの積み上げ(近似): 前回からの経過分だけ perMin(直近60分の1分ごと)を足す
-        h = hist.setdefault(sid, {"days": {}, "lastTs": 0})
-        mins = int((now - float(h.get("lastTs") or 0)) / 60)
-        if mins >= 1:
-            pm = [int(x) for x in (a.get("perMin") or [])]
-            add = sum(pm[-min(mins, 60):]) if pm else 0
-            day = h["days"].setdefault(today, [0, 0])
-            day[0] += add
+        h = hist.setdefault(sid, {"days": {}, "months": {}, "lastTs": 0})
+        h.setdefault("months", {})
+        # 旧形式(日: [views, visitors])からの引き継ぎ: 件数は今の時間に寄せる(初日だけの概算)
+        for d, v in list(h["days"].items()):
+            if isinstance(v, list):
+                h["days"][d] = {"h": [0] * 24, "u": int(v[1] if len(v) > 1 else 0)}
+                h["days"][d]["h"][int(time.strftime("%H", time.gmtime(now + JST)))] = int(v[0] if v else 0)
+        mins = min(int((now - float(h.get("lastTs") or 0)) / 60), 60)
+        pm = [int(x) for x in (a.get("perMin") or [])]
+        if mins >= 1 and pm:
+            for j in range(mins):   # j=0=今の1分 … 過去へ。pm は古い→新しい(最後が今)
+                v = pm[59 - j] if 0 <= 59 - j < len(pm) else 0
+                if not v:
+                    continue
+                ts = (now_m - j) * 60
+                dd = h["days"].setdefault(jst_day(ts), {"h": [0] * 24, "u": 0})
+                dd["h"][int(time.strftime("%H", time.gmtime(ts + JST)))] += v
             h["lastTs"] = now
-        day = h["days"].setdefault(today, [0, 0])
-        day[1] = max(int(day[1]), int(a.get("visitors24h") or 0))
-        for k in [k for k in h["days"] if k < jst_day(now - KEEP_DAYS * 86400)]:
+        elif not h.get("lastTs"):
+            h["lastTs"] = now
+        dd = h["days"].setdefault(today, {"h": [0] * 24, "u": 0})
+        dd["u"] = max(int(dd.get("u", 0)), int(a.get("visitors24h") or 0))
+        # 窓から出た日は月の合計に畳んでから消す(月ごとのグラフ用・ずっと残る)
+        cutoff = jst_day(now - KEEP_DAYS * 86400)
+        for k in [k for k in h["days"] if k < cutoff]:
+            m = k[:7]
+            h["months"][m] = int(h["months"].get(m, 0)) + sum(h["days"][k].get("h", []))
             del h["days"][k]
     write_json(HIST, hist)
     write_json(OUT_SITES, {"updated": int(now), "sites": sites,
-                           "history": {sid: h.get("days", {}) for sid, h in hist.items()}})
+                           "history": {sid: {"days": h.get("days", {}), "months": h.get("months", {})}
+                                       for sid, h in hist.items()}})
 
 
 def main():

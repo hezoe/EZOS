@@ -1,6 +1,25 @@
 {
-  "current": "1.2.4",
+  "current": "1.2.5",
   "releases": [
+    {
+      "version": "1.2.5",
+      "date": "2026-12-04",
+      "notes": {
+        "ja": [
+          "NEW /stats: 公開サイトの一覧に ezoe.net/glider を追加(pv.js 計測の今日の件数・直近 14 日のミニグラフ・クリックで下の glider の節へ)",
+          "NEW /stats: サイト名を押すと「利用の内訳」が一覧の下に開く(JS なし・CSS :target): 1 日の時間ごとの平均(時台 JST)・曜日ごとの平均・月ごとの合計を数字付きの棒グラフで。glider の節にも曜日・月のグラフを追加",
+          "CHG /stats: 日ごとの積み上げを時計の 1 時間ごとの正確な振り分けに変更(perMin を前回からの分だけ加算)。60 日の窓から出た日は月の合計に畳んでずっと残す"
+        ],
+        "en": [
+          "NEW /stats: site list gains an ezoe.net/glider row (today's pv.js count, 14-day mini chart, links to the glider section)",
+          "NEW /stats: clicking a site name opens its usage breakdown below the list (no JS, CSS :target): hourly averages per day, weekday averages and monthly totals as numbered bar charts; weekday/month charts added to the glider section too",
+          "CHG /stats: daily accumulation now attributes per-minute counts to exact clock hours; days leaving the 60-day window fold into monthly totals kept forever"
+        ],
+        "he": [
+          "NEW ‎/stats: שורת glider ברשימה, ופירוט שימוש לכל אתר (ממוצע שעתי, לפי יום בשבוע, סכומים חודשיים) בגרפים עם מספרים"
+        ]
+      }
+    },
     {
       "version": "1.2.4",
       "date": "2026-12-04",
