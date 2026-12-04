@@ -1,6 +1,21 @@
 {
-  "current": "1.2.7",
+  "current": "1.2.8",
   "releases": [
+    {
+      "version": "1.2.8",
+      "date": "2026-12-04",
+      "notes": {
+        "ja": [
+          "SEC 依存パッケージ ws を 8.23.1 に更新(メモリ枯渇 DoS の修正・GHSA-37g9-w4hg-h9qr)。npm audit 0 件"
+        ],
+        "en": [
+          "SEC bump ws to 8.23.1 (memory-exhaustion DoS fix, GHSA-37g9-w4hg-h9qr); npm audit clean"
+        ],
+        "he": [
+          "SEC עדכון ws ל‑8.23.1 (תיקון DoS)"
+        ]
+      }
+    },
     {
       "version": "1.2.7",
       "date": "2026-12-04",
