@@ -12,11 +12,16 @@ pvcount(/stats)はこれらを読んで表示する。
 import glob
 import json
 import os
+import re
 import time
 from collections import Counter
 
 SRC_DIR = "/var/lib/secguard"
 STATUS = "/run/ezos-dashboard/status.json"
+DASH_CONF = "/etc/ezos-dashboard.json"
+PAGE_KEEP_DAYS = 30        # ページごとの件数を日ごとに残す日数
+PAGE_MAX_PER_DAY = 80      # 1 日に数える別々のページ数の上限(超えた分は「(その他)」)
+PAGE_MAX_BYTES = 30 * 1024 * 1024   # 1 回の実行で読むログの上限
 OUT_DIR = "/var/lib/pvcount-sec"
 OUT = os.path.join(OUT_DIR, "security.json")
 OUT_SITES = os.path.join(OUT_DIR, "sites.json")
@@ -57,6 +62,11 @@ def export_sites(now):
         hist = {}
     today = jst_day(now)
     now_m = int(now // 60)
+    try:
+        with open(DASH_CONF, encoding="utf-8") as f:
+            log_dir = str(json.load(f).get("accessLogDir") or "")
+    except (OSError, ValueError):
+        log_dir = ""
     sites = []
     for s in st.get("services", []):
         if s.get("group") != "public":
@@ -98,10 +108,63 @@ def export_sites(now):
             m = k[:7]
             h["months"][m] = int(h["months"].get(m, 0)) + sum(h["days"][k].get("h", []))
             del h["days"][k]
+        # ページごとの件数: そのサイトの Caddy の記録を続きから読む(別ホストの記録(名前に:)は対象外)
+        logs = [str(x) for x in (s.get("logs") or []) if ":" not in str(x)]
+        if logs and log_dir:
+            count_pages(h, os.path.join(log_dir, logs[0] + ".access.log"), now)
     write_json(HIST, hist)
-    write_json(OUT_SITES, {"updated": int(now), "sites": sites,
+    pages_out = {}
+    for sid, h in hist.items():
+        tops = Counter()
+        for dd2 in (h.get("pg") or {}).get("days", {}).values():
+            tops.update(dd2)
+        if tops:
+            pages_out[sid] = {"top30": [[p, int(n)] for p, n in tops.most_common(25)]}
+    write_json(OUT_SITES, {"updated": int(now), "sites": sites, "pages": pages_out,
                            "history": {sid: {"days": h.get("days", {}), "months": h.get("months", {})}
                                        for sid, h in hist.items()}})
+
+
+def count_pages(h, path, now):
+    """サイトの Caddy の記録(JSON 行)を前回の続きから読み、日ごと・ページごとの件数を積む。
+    数えるのは状態コード 400 未満だけ(弱点探しの 404 を人気ページに混ぜない)。
+    記録が回転したら(inode が変わる/小さくなる)新しいファイルを頭から読む(回転の瞬間の分は少し欠ける・概算)。"""
+    pg = h.setdefault("pg", {"ino": 0, "off": 0, "days": {}})
+    try:
+        st = os.stat(path)
+    except OSError:
+        return
+    if st.st_ino != pg.get("ino") or st.st_size < pg.get("off", 0):
+        pg["ino"], pg["off"] = st.st_ino, 0
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            f.seek(pg["off"])
+            read = 0
+            for line in f:
+                read += len(line)
+                if read > PAGE_MAX_BYTES:
+                    break
+                try:
+                    d = json.loads(line)
+                except ValueError:
+                    continue
+                status = int(d.get("status") or 0)
+                ts = float(d.get("ts") or 0)
+                if not (0 < status < 400) or ts <= 0 or now - ts > PAGE_KEEP_DAYS * 86400:
+                    continue
+                uri = str((d.get("request") or {}).get("uri") or "")
+                p = uri.split("?", 1)[0][:80] or "/"
+                day = jst_day(ts)
+                dd = pg["days"].setdefault(day, {})
+                if p not in dd and len(dd) >= PAGE_MAX_PER_DAY:
+                    p = "(その他)"
+                dd[p] = dd.get(p, 0) + 1
+            pg["off"] = f.tell()
+    except OSError:
+        return
+    cutoff = jst_day(now - PAGE_KEEP_DAYS * 86400)
+    for k in [k for k in pg["days"] if k < cutoff]:
+        del pg["days"][k]
 
 
 def main():
@@ -109,6 +172,8 @@ def main():
     days = Counter()
     reasons = Counter()
     recent = []
+    by_site = {}   # 遮断の「例」に出たサイト別の日ごとの数(1 件の遮断に例は 1 つなので概算)
+    host_re = re.compile(r"例\s+([A-Za-z0-9.-]+)/")
     files = sorted(glob.glob(os.path.join(SRC_DIR, "events.jsonl*")), reverse=True)  # 古い世代 → 今
     for fp in files:
         try:
@@ -126,6 +191,11 @@ def main():
                     day = jst_day(ts)
                     days[day] += 1
                     reasons[str(d.get("reason", ""))[:40]] += 1
+                    m = host_re.search(str(d.get("detail", "")))
+                    if m:
+                        h = by_site.setdefault(m.group(1)[:60].lower(), {"days": {}, "total": 0})
+                        h["days"][day] = h["days"].get(day, 0) + 1
+                        h["total"] += 1
                     recent.append({"day": day, "ip": str(d.get("ip", ""))[:45],
                                    "reason": str(d.get("reason", ""))[:40], "ts": ts})
         except OSError:
@@ -141,7 +211,7 @@ def main():
     except (OSError, ValueError):
         pass
     out = {"updated": int(now), "daysBans": dict(days), "reasons": dict(reasons.most_common(20)),
-           "active": active, "recent": recent[:12]}
+           "active": active, "recent": recent[:12], "bySite": by_site}
     os.makedirs(OUT_DIR, exist_ok=True)
     os.chmod(OUT_DIR, 0o755)
     write_json(OUT, out)

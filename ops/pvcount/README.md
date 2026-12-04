@@ -29,7 +29,11 @@ ezoe.net/glider/*.html ─ pv.js ─▶ https://stats.ezoe.net/pv ─ Caddy(stat
 
 ## 見る
 
-- 管理 VPN から https://stats.ezoe.net/stats(表)・/stats.json
+- 管理 VPN から https://stats.ezoe.net/stats = 公開サイトの一覧(2026-12-04 からページ分割):
+  /stats/site/<id> = サイト別(期間ごと・ページごと・攻撃の数)・/stats/site/glider = pv.js の詳細・
+  /stats/security = 攻撃の自動遮断の全体。ほかに /stats.json(生の集計)
+- サイト別の集計は pvcount-sec.timer(15 分ごと・root)が書く /var/lib/pvcount-sec/ の
+  security.json / sites.json(ダッシュボードの status.json と各サイトの Caddy の記録の続き読み)から
 - VPS で `curl -s http://127.0.0.1:3105/stats.json`
 
 ## 止める・戻す

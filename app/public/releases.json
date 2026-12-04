@@ -1,6 +1,26 @@
 {
-  "current": "1.2.5",
+  "current": "1.2.6",
   "releases": [
+    {
+      "version": "1.2.6",
+      "date": "2026-12-04",
+      "notes": {
+        "ja": [
+          "CHG /stats をページ分割: トップは公開サイトの一覧だけに(glider やセキュリティの節が常に下に見えて紛らわしかったのを解消)。サイト名を押すとサイト別ページ(/stats/site/〇〇)",
+          "NEW サイト別ページ: 概要・期間ごとのアクセス(日/時間平均/曜日平均/月)・ページごとのアクセス(30 日・上位 25)・ハッキングチャレンジ(そのサイトが例に挙がった自動遮断の数)。glider は pv.js の詳細ページ",
+          "NEW /stats/security: 全体の遮断に加えてサイト別の遮断数(遮断の例に出たサイトで数える概算)",
+          "NEW 集計係: 各サイトの入口(Caddy)の記録を続きから読んでページごとの件数を収集(状態コード 400 未満のみ・?以降はまとめる・日 80 ページ上限)"
+        ],
+        "en": [
+          "CHG /stats split into pages: the top page is now just the site list; site names open per-site pages",
+          "NEW per-site page: overview, access by period (daily / hourly avg / weekday avg / monthly), per-page access (30 days) and hack-attempt counts; glider gets its own pv.js detail page",
+          "NEW /stats/security adds per-site ban counts; exporter now tails each site's Caddy log incrementally for per-page counts"
+        ],
+        "he": [
+          "CHG ‎/stats פוצל לעמודים: רשימה בלבד בראש, עמוד לכל אתר (תקופות, עמודים, התקפות) ועמוד אבטחה"
+        ]
+      }
+    },
     {
       "version": "1.2.5",
       "date": "2026-12-04",

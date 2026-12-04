@@ -8,7 +8,10 @@ ExecStart=/usr/bin/python3 /usr/local/bin/pvcount-sec-export.py
 Nice=10
 ProtectSystem=strict
 StateDirectory=pvcount-sec
-ProtectHome=yes
+# /home は空の tmpfs にし、Caddy の記録だけ読み取り専用で見せる
+# (ProtectHome=yes だと BindReadOnlyPaths の取り付け先が作れず中が見えない)
+ProtectHome=tmpfs
+BindReadOnlyPaths=/home/debian/saas/caddy/data/logs
 PrivateTmp=yes
 PrivateNetwork=yes
 NoNewPrivileges=yes
