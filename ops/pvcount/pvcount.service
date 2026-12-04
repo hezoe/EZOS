@@ -8,6 +8,8 @@ Wants=network-online.target
 [Service]
 ExecStart=/usr/bin/python3 /usr/local/bin/pvcount.py
 Environment=PV_STATE=/var/lib/pvcount/stats.json
+# /stats に出す攻撃の遮断の集計(pvcount-sec-export が 0644 で書く。読むだけ)
+Environment=PV_SEC=/var/lib/pvcount-sec/security.json
 DynamicUser=yes
 StateDirectory=pvcount
 Restart=on-failure

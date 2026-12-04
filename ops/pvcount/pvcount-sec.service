@@ -1,0 +1,14 @@
+# pvcount-sec-export: secguard の遮断記録から /stats 用の集計だけを書き出す(読むだけ・root)
+[Unit]
+Description=pvcount-sec-export: export security ban counts for /stats (read-only)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 /usr/local/bin/pvcount-sec-export.py
+Nice=10
+ProtectSystem=strict
+StateDirectory=pvcount-sec
+ProtectHome=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+NoNewPrivileges=yes

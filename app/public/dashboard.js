@@ -212,6 +212,12 @@
   /* ---------- つながり(依存)の表 ----------
      data.links = [{from: 使う側, to: 使われる側, label}]。id はサービスの id、または土台の札 @vps / @security / @receivers / @host:<名前> */
   let graph = { out: {}, inn: {}, level: {}, name: {} }, infraNodes = [], focusId = null;
+  // 稼働する土台(自動のつながり): 各サービス→その土台の札。設定 host(""=つながない・名前=そのホスト・未指定=このVPS)。
+  // 常時描くと土台へ十数本が集まり図が読めないので、札にポインタを乗せたときだけ見せる(依存の判定・⚠依存先には使わない)
+  let hostEdges = [];
+  // 見張りのつながり(自動): セキュリティ→見張っている相手(service-watchdog のあるサービス・別ホスト・受信機)。
+  // セキュリティの札にポインタ(タップ)したときだけ見せる
+  let watchEdges = [];
   function computeInfra() {
     const d = data, r = d.resources || {}, sec = d.security || {}, o = d.others || {};
     const hn = d.hostNames || {};   // 土台の札の表示名(設定の hostNames。"@vps"=このVPS、別ホストはホスト名で)
@@ -238,6 +244,20 @@
     for (const n of infraNodes) { g.level[n.id] = n.lv; g.name[n.id] = n.name; }
     for (const l of data.links || []) { if (!g.name[l.from] || !g.name[l.to]) continue; (g.out[l.from] ||= []).push(l); (g.inn[l.to] ||= []).push(l); }
     graph = g;
+    const dup = new Set((data.links || []).map((l) => l.from + '>' + l.to));
+    hostEdges = [];
+    for (const s of data.services || []) {
+      let h = s.host != null ? s.host : (s.remote || '@vps');
+      if (h === '') continue;
+      if (!h.startsWith('@')) h = '@host:' + h;
+      if (!g.name[h] || dup.has(s.id + '>' + h)) continue;   // 設定 links に同じつながりがあればそちら(常時表示)を使う
+      hostEdges.push({ from: s.id, to: h });
+    }
+    watchEdges = [];
+    if (g.name['@security']) {
+      for (const s of data.services || []) if (s.watched) watchEdges.push({ from: '@security', to: s.id });
+      for (const n of infraNodes) if (n.id.startsWith('@host:') || n.id === '@receivers') watchEdges.push({ from: '@security', to: n.id });
+    }
   }
   // 推移的にたどる。dir='out' は使っているもの(依存先)、'inn' は使われているもの(影響を受ける側)
   // chain:false のつながり(管理用の VPN など、データの流れでないもの)は、起点に直接つながるときだけたどり、その先へは広げない
@@ -311,6 +331,7 @@
     }
     const shown = (id) => !keep || keep.has(id);
     const placed = new Set();
+    const laneEls = [];   // 作った段 {g, lane}。beside(右に並べる別枠)の組み立てに使う
     for (const g of groups) {
       const order = g.order || [];
       const pos = (id) => { const i = order.indexOf(id); return i < 0 ? 1e3 : i; };
@@ -323,11 +344,28 @@
       items.forEach((x) => placed.add(x.id));
       const list = items.filter((x) => shown(x.id));
       if (!list.length && onlyProblems) continue;
-      const lane = el('div', { class: 'lane lane-group', dataset: { group: g.id } }, el('div', { class: 'lane-label', text: g.label || g.id }));
+      const lane = el('div', { class: 'lane lane-group' + (g.outline ? ' lane-outline' : ''), dataset: { group: g.id } }, el('div', { class: 'lane-label', text: g.label || g.id }));
       const grid = el('div', { class: 'tiles' });
       list.forEach((x) => grid.append(x.make()));
       if (!list.length) grid.append(el('div', { class: 'empty', text: t('none') }));
-      lane.append(grid); map.append(lane);
+      lane.append(grid); laneEls.push({ g, lane });
+    }
+    // beside: 別枠(外部システムなど)をほかの段の右に縦に並べる(縦を節約し、狭い画面で全体を俯瞰しやすく)。
+    // 相手の段が無いときは普通の段として置く。狭い画面では CSS の折り返しで従来どおり縦積みになる。
+    const sides = laneEls.filter((x) => (x.g.beside || []).length);
+    const consumed = new Set();
+    for (const x of laneEls) {
+      if (consumed.has(x.g.id)) continue;
+      const side = sides.find((s) => s !== x && !consumed.has(s.g.id) && s.g.beside.includes(x.g.id));
+      if (side) {
+        const col = el('div', { class: 'lane-col' });
+        laneEls.filter((y) => side.g.beside.includes(y.g.id) && !consumed.has(y.g.id) && !(y.g.beside || []).length)
+          .forEach((y) => { consumed.add(y.g.id); col.append(y.lane); });
+        side.lane.classList.add('lane-side'); consumed.add(side.g.id);
+        map.append(el('div', { class: 'lane-row' }, col, side.lane));
+      } else {
+        consumed.add(x.g.id); map.append(x.lane);
+      }
     }
     const base = el('div', { class: 'tiles base' }, ...infraNodes.filter((n) => !placed.has(n.id)).map(infraNode));
     map.append(el('div', { class: 'lane lane-base' }, el('div', { class: 'lane-label', text: t('grp.base') }), base));
@@ -338,6 +376,8 @@
       el('span', null, sample('link lv-ok idle'), t('legendFlow')),
       (d.links || []).length ? el('span', null, sample('dep lv-ok'), t('legendDep')) : null,
       (d.links || []).some((l) => l.chain === false) ? el('span', null, sample('dep weak lv-ok'), t('legendWeak')) : null,
+      hostEdges.length ? el('span', null, sample('dep weak lv-ok'), t('legendHost')) : null,
+      watchEdges.length ? el('span', null, sample('dep weak lv-ok'), t('legendWatch')) : null,
       (d.links || []).length ? el('span', { class: 'legend-hint', text: t('legendHover') }) : null);
     const box = section('sec-map', t('sec.map'), wrap, legend);
     requestAnimationFrame(() => drawLinks(wrap, map));
@@ -385,10 +425,22 @@
       const kind = B.t >= A.b - 4 ? 'down' : B.b <= A.t + 4 ? 'up' : 'row';
       edges.push({ l, A, B, kind, sa: kind === 'up' ? 't' : 'b', sb: kind === 'down' ? 't' : 'b' });
     }
+    // 稼働する土台・見張り(自動): ふだんは見えない(ポインタで表示)。ラベルは付けない(凡例で説明)。
+    // 土台の線=ただ使っているだけなので矢印なし・土台の札の辺の中心に集線(fixB)。
+    // 見張りの線=見ている向きの矢印あり・セキュリティの札の辺の中心から発射(fixA)。(2026-12-04 浩さん指定)
+    for (const [he, isWatch] of [...hostEdges.map((e) => [e, false]), ...watchEdges.map((e) => [e, true])]) {
+      const ea = find(he.from), eb = find(he.to);
+      if (!ea || !eb) continue;
+      const A = rel(ea), B = rel(eb);
+      const kind = B.t >= A.b - 4 ? 'down' : B.b <= A.t + 4 ? 'up' : 'row';
+      edges.push({ l: { from: he.from, to: he.to, chain: false, host: true, watch: isWatch }, A, B, kind,
+        sa: kind === 'up' ? 't' : 'b', sb: kind === 'down' ? 't' : 'b', fixA: isWatch, fixB: !isWatch });
+    }
     // 同じ札の同じ辺に複数つながるときは、相手の位置の順に少しずつずらす
     const slots = {};
     const slot = (id, side, other, e) => { (slots[id + side] ||= []).push({ other, e }); };
-    edges.forEach((e) => { slot(e.l.from, e.sa, e.B.cx, e); slot(e.l.to, e.sb, e.A.cx, e); });
+    // 集線する端(fixA/fixB)はずらしの対象にしない(辺の中心に固定)
+    edges.forEach((e) => { if (!e.fixA) slot(e.l.from, e.sa, e.B.cx, e); if (!e.fixB) slot(e.l.to, e.sb, e.A.cx, e); });
     const off = new Map();
     for (const list of Object.values(slots)) {
       list.sort((x, y) => x.other - y.other);
@@ -397,14 +449,19 @@
     const offOf = (id, side, e) => { const list = slots[id + side]; const x = list.find((y) => y.e === e); return off.get(x) || 0; };
     for (const e of edges) {
       const { A, B, l } = e;
-      const ax = A.cx + offOf(l.from, e.sa, e) * Math.min(34, A.w * 0.18), bx = B.cx + offOf(l.to, e.sb, e) * Math.min(34, B.w * 0.18);
+      const ax = e.fixA ? A.cx : A.cx + offOf(l.from, e.sa, e) * Math.min(34, A.w * 0.18);
+      const bx = e.fixB ? B.cx : B.cx + offOf(l.to, e.sb, e) * Math.min(34, B.w * 0.18);
       const ay = e.sa === 'b' ? A.b : A.t, by = e.sb === 'b' ? B.b + 2 : B.t - 2;
       let c1, c2;
       if (e.kind === 'row') { const h = Math.min(44, 20 + Math.abs(bx - ax) * 0.08); c1 = [ax, ay + h]; c2 = [bx, by + h]; }
       else { const my = (ay + by) / 2; c1 = [ax, my]; c2 = [bx, my]; }
       const lv = graph.level[l.to] || 'unknown';
-      const p = svgEl('path', { d: `M${ax} ${ay} C${c1[0]} ${c1[1]} ${c2[0]} ${c2[1]} ${bx} ${by}`, class: `dep lv-${lv}${lv === 'crit' || lv === 'warn' ? ' alert' : ''}${l.chain === false ? ' weak' : ''}`,
-        'marker-end': `url(#dep-arrow-${lv})` });
+      // rev: 送り込み(push)などは矢印だけ逆向き=データが届く向き(マーカーは auto-start-reverse なので start 側で反転)。
+      // 稼働する土台の線(host かつ watch でない)は矢印なし
+      const attrs = { d: `M${ax} ${ay} C${c1[0]} ${c1[1]} ${c2[0]} ${c2[1]} ${bx} ${by}`,
+        class: `dep lv-${lv}${lv === 'crit' || lv === 'warn' ? ' alert' : ''}${l.chain === false ? ' weak' : ''}${l.host ? ' host' : ''}` };
+      if (!(l.host && !l.watch)) attrs[l.rev ? 'marker-start' : 'marker-end'] = `url(#dep-arrow-${lv})`;
+      const p = svgEl('path', attrs);
       p.dataset.from = l.from; p.dataset.to = l.to;
       s.append(p);
       if (l.label) {
@@ -436,6 +493,19 @@
       if ((a === f || up.has(a)) && up.has(b) || (b === f || down.has(b)) && down.has(a)) e.classList.add('hl');
     });
     map.querySelectorAll('svg.links .link').forEach((e) => { if (e.dataset.to === f) e.classList.add('hl'); });
+    // 稼働する土台・見張り(自動のつながり): ポインタの札に直接つながる分は、どちらの端の札からでも見せる
+    // (トラブル時にどの札からでも関連がたどれるように。2026-12-04 浩さん指示)。
+    const show = [...hostEdges, ...watchEdges].filter((e) => e.from === f || e.to === f);
+    if (show.length) {
+      const key = (a, b) => a + '>' + b;
+      const ks = new Set(show.map((e) => key(e.from, e.to)));
+      map.querySelectorAll('svg.links .dep.host').forEach((p) => { if (ks.has(key(p.dataset.from, p.dataset.to))) p.classList.add('hl'); });
+      for (const e of show) {
+        const other = e.from === f ? e.to : e.from;
+        const eo = map.querySelector(other.startsWith('@') ? `[data-node="${CSS.escape(other)}"]` : `.tile[data-svc="${CSS.escape(other)}"]`);
+        if (eo) eo.classList.add('hl');
+      }
+    }
   }
 
   function renderResources() {

@@ -163,7 +163,10 @@ class Conf:
                 continue
             f, t = str(l.get("from", "")), str(l.get("to", ""))
             if f != t and self.NODE_ID.fullmatch(f) and self.NODE_ID.fullmatch(t):
-                out.append({"from": f, "to": t, "label": str(l.get("label", ""))[:30], **({"chain": False} if l.get("chain") is False else {})})
+                # rev: 矢印だけ逆向き(送り込みなど、データが届く向きを見せたいとき)。依存・影響の扱いは from/to のまま
+                out.append({"from": f, "to": t, "label": str(l.get("label", ""))[:30],
+                            **({"chain": False} if l.get("chain") is False else {}),
+                            **({"rev": True} if l.get("rev") else {})})
         return out
 
     def groups(self):
@@ -171,7 +174,10 @@ class Conf:
         for g in self.dash.get("groups", [])[:20]:
             if isinstance(g, dict) and re.fullmatch(r"[A-Za-z0-9_.-]{1,20}", str(g.get("id", ""))):
                 order = [str(x) for x in (g.get("order") or [])[:40] if self.NODE_ID.fullmatch(str(x))]
-                out.append({"id": g["id"], "label": str(g.get("label", g["id"]))[:30], "order": order})
+                beside = [str(x) for x in (g.get("beside") or [])[:5] if re.fullmatch(r"[A-Za-z0-9_.-]{1,20}", str(x))]
+                out.append({"id": g["id"], "label": str(g.get("label", g["id"]))[:30], "order": order,
+                            "outline": bool(g.get("outline")),   # 別枠(外部システムなど): 枠線で区別して描く
+                            "beside": beside})   # この段を beside の段の右に縦に並べる(狭い画面で全体を俯瞰しやすく)
         return out
 
     def node_groups(self):
@@ -212,7 +218,11 @@ class Conf:
             # 受け取っているデータの新しさは feed(REMOTE_FEEDS の feed 名)で見る
             remote = str(s.get("remote", ""))
             remote = remote if re.fullmatch(r"[A-Za-z0-9_.-]{1,40}", remote) else ""
+            # host: どの土台(VPS)の上で動くか。未指定=このVPS(remote があればそのホスト)・""=どの土台にもつながない(外部クラウド等)
+            host = s.get("host")
+            host = host if isinstance(host, str) and (host in ("", "@vps") or re.fullmatch(r"[A-Za-z0-9_.-]{1,40}", host)) else None
             out.append({"id": sid, "name": str(s.get("name", sid))[:40], "icon": str(s.get("icon", ""))[:4],
+                        "host": host,
                         "group": str(s.get("group", "public"))[:20], "url": s.get("url", ""), "desc": str(s.get("desc", ""))[:80],
                         "watchdog": s.get("watchdog", sid if w else None), "probe": probe, "units": [] if remote else units,
                         "containers": s.get("containers", []), "logs": s.get("logs", []), "repo": s.get("repo", ""),
@@ -877,7 +887,8 @@ def judge(conf, access):
     containers = {c["name"]: c for c in (S["containers"] or [])}
     for s in conf.services:
         st = {"id": s["id"], "name": s["name"], "icon": s["icon"], "group": s["group"], "url": s["url"], "desc": s["desc"],
-              "repo": s["repo"], "logs": s["logs"], "level": "ok", "codes": []}
+              "repo": s["repo"], "logs": s["logs"], "host": s.get("host"),
+              "watched": bool(s.get("watchdog")), "level": "ok", "codes": []}
         lvl = "ok"
         if s["id"] in quar or (s.get("watchdog") and s["watchdog"] in quar):
             q = quar.get(s["id"]) or quar.get(s["watchdog"])

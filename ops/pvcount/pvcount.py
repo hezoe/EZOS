@@ -25,6 +25,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 BIND = [a.strip() for a in os.environ.get("PV_BIND", "127.0.0.1,172.17.0.1").split(",") if a.strip()]
 PORT = int(os.environ.get("PV_PORT", "3105"))
 STATE = os.environ.get("PV_STATE", "/var/lib/pvcount/stats.json")
+SEC = os.environ.get("PV_SEC", "/var/lib/pvcount-sec/security.json")   # 攻撃の遮断の集計(pvcount-sec-export が書く・読むだけ)
 ORIGINS = set(os.environ.get("PV_ORIGINS", "https://ezoe.net https://www.ezoe.net").split())
 KEEP_DAYS = int(os.environ.get("PV_KEEP_DAYS", "400"))
 
@@ -127,31 +128,120 @@ def count(path, ref, ip, ua):
         dirty = True
 
 
+def load_sec():
+    """セキュリティの集計(pvcount-sec-export が 15 分ごとに書く)。無ければ None。"""
+    try:
+        with open(SEC, encoding="utf-8") as f:
+            d = json.load(f)
+        return d if isinstance(d, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def last30_days():
+    """今日(JST)までの 30 日分の日付の並び(古い → 新しい)。"""
+    now = time.time()
+    return [time.strftime("%Y-%m-%d", time.gmtime(now + 9 * 3600 - i * 86400)) for i in range(29, -1, -1)]
+
+
+def svg_days(series, color, color2=None, labels=("閲覧", "人数"), w=680, h=140):
+    """日ごとの棒グラフ(SVG・JS なし)。series=[(日, 値, 値2|None)] 古い→新しい。値2 は濃い内側の棒。"""
+    e = html.escape
+    mx = max([v for _, v, _ in series] + [1])
+    n = max(len(series), 1)
+    ml, mb, mt = 36, 18, 8
+    cw = (w - ml - 6) / n
+    parts = [f'<svg viewBox="0 0 {w} {h}" width="100%" style="max-width:{w}px;display:block" role="img">']
+    parts.append(f'<line x1="{ml}" y1="{h - mb}" x2="{w - 4}" y2="{h - mb}" stroke="#ccc"/>')
+    parts.append(f'<text x="{ml - 4}" y="{mt + 8}" text-anchor="end" font-size="10" fill="#888">{mx}</text>')
+    parts.append(f'<text x="{ml - 4}" y="{h - mb}" text-anchor="end" font-size="10" fill="#888">0</text>')
+    step = max(1, n // 6)
+    for i, (day, v, v2) in enumerate(series):
+        x = ml + i * cw
+        bh = (h - mt - mb) * v / mx
+        tip = f"{day} {labels[0]} {v}" + (f"・{labels[1]} {v2}" if v2 is not None else "")
+        parts.append(f'<rect x="{x:.1f}" y="{h - mb - bh:.1f}" width="{max(cw - 2, 1):.1f}" height="{max(bh, 0):.1f}" fill="{color}">'
+                     f'<title>{e(tip)}</title></rect>')
+        if v2:
+            bh2 = (h - mt - mb) * min(v2, v) / mx
+            parts.append(f'<rect x="{x:.1f}" y="{h - mb - bh2:.1f}" width="{max(cw - 2, 1):.1f}" height="{max(bh2, 0):.1f}" fill="{color2}" pointer-events="none"/>')
+        if i % step == 0:
+            parts.append(f'<text x="{x + cw / 2:.1f}" y="{h - 5}" text-anchor="middle" font-size="9" fill="#888">{e(day[5:].replace("-", "/"))}</text>')
+    parts.append('</svg>')
+    return "".join(parts)
+
+
+def bar_table(head, items, color):
+    """表+横棒(インラインスタイルの div・JS なし)。items=[(名前, 値, 追記)]。"""
+    e = html.escape
+    mx = max([v for _, v, _ in items] + [1])
+    rows = "".join(
+        f'<tr><td>{e(p)}</td><td>{v}</td><td>{e(str(x))}</td>'
+        f'<td class="b"><div style="background:{color};width:{100 * v / mx:.0f}%">&nbsp;</div></td></tr>'
+        for p, v, x in items)
+    return f'<table><tr><th>{head[0]}</th><th>{head[1]}</th><th>{head[2]}</th><th class="b"></th></tr>{rows}</table>'
+
+
 def stats_html():
     with lock:
-        days = sorted(stats["days"].items(), reverse=True)
-    last30 = days[:30]
+        by_day = {k: v for k, v in stats["days"].items()}
+    days30 = last30_days()
+    series = [(d, by_day.get(d, {}).get("views", 0), by_day.get(d, {}).get("visitors", 0)) for d in days30]
     pages, refs = {}, {}
-    for _, d in last30:
-        for p, (vw, vs) in d["pages"].items():
+    for d in days30:
+        dd = by_day.get(d)
+        if not dd:
+            continue
+        for p, (vw, vs) in dd["pages"].items():
             a = pages.setdefault(p, [0, 0])
             a[0] += vw
             a[1] += vs
-        for h, n in d["refs"].items():
-            refs[h] = refs.get(h, 0) + n
+        for hh, n in dd["refs"].items():
+            refs[hh] = refs.get(hh, 0) + n
     e = html.escape
-    rows_d = "".join(f"<tr><td>{e(k)}</td><td>{d['views']}</td><td>{d['visitors']}</td></tr>" for k, d in last30)
-    rows_p = "".join(f"<tr><td>{e(p)}</td><td>{a[0]}</td><td>{a[1]}</td></tr>"
-                     for p, a in sorted(pages.items(), key=lambda x: -x[1][0])[:100])
-    rows_r = "".join(f"<tr><td>{e(h)}</td><td>{n}</td></tr>" for h, n in sorted(refs.items(), key=lambda x: -x[1])[:50])
-    tv = sum(d["views"] for _, d in last30)
+    tv = sum(v for _, v, _ in series)
+    tu = sum(u for _, _, u in series)
+    today = series[-1] if series else ("", 0, 0)
+    top_p = [(p, a[0], f"{a[1]} 人") for p, a in sorted(pages.items(), key=lambda x: -x[1][0])[:25]]
+    top_r = [(hh, n, "") for hh, n in sorted(refs.items(), key=lambda x: -x[1])[:15]]
+    rows_d = "".join(f"<tr><td>{e(d)}</td><td>{v}</td><td>{u}</td></tr>" for d, v, u in reversed(series) if v)
+
+    # セキュリティ(攻撃の自動遮断)。pvcount-sec-export の集計を読むだけ
+    sec = load_sec()
+    if sec:
+        sb = sec.get("daysBans", {})
+        sec_series = [(d, int(sb.get(d, 0)), None) for d in days30]
+        sec_total = sum(v for _, v, _ in sec_series)
+        reasons = [(r, int(n), "") for r, n in sorted((sec.get("reasons") or {}).items(), key=lambda x: -x[1])[:10]]
+        recent = "".join(f"<tr><td>{e(x.get('day', ''))}</td><td>{e(x.get('ip', ''))}</td><td>{e(x.get('reason', ''))}</td></tr>"
+                         for x in (sec.get("recent") or [])[:12])
+        age_min = int((time.time() - sec.get("updated", 0)) / 60)
+        sec_html = (
+            f"<p>いま遮断中 <b>{int(sec.get('active', 0))}</b> 件・直近 30 日の自動遮断 <b>{sec_total}</b> 件"
+            f"(集計 {age_min} 分前)。遮断 1 件=同じ相手からの弱点探しなどがしきい値を超えて自動遮断された数で、"
+            f"攻撃の試み自体はこれより多い(出どころ secguard)。</p>"
+            + svg_days(sec_series, "#fca5a5", labels=("遮断",))
+            + "<h3>理由の内訳(60 日)</h3>" + bar_table(("理由", "件数", ""), reasons, "#fca5a5")
+            + f"<h3>最近の遮断</h3><table><tr><th>日</th><th>IP</th><th>理由</th></tr>{recent}</table>")
+    else:
+        sec_html = "<p>集計の準備中です(pvcount-sec-export がまだ書き出していません)。</p>"
+
     return f"""<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>ezoe.net 閲覧数</title><style>body{{font-family:sans-serif;margin:16px;color:#111;background:#fff}}table{{border-collapse:collapse;margin:0 0 24px}}
-td,th{{border:1px solid #ccc;padding:4px 8px;text-align:right}}td:first-child,th:first-child{{text-align:left}}h2{{font-size:1.1em}}p{{color:#555}}</style></head><body>
-<h1>ezoe.net 閲覧数</h1><p>直近 30 日(JST)・合計 {tv} 回。人数は日ごとの見分けで、ページ別・期間合計の人数は日ごとの人数の足し合わせ。ロボットは除く。</p>
-<h2>日ごと</h2><table><tr><th>日</th><th>閲覧</th><th>人数</th></tr>{rows_d}</table>
-<h2>ページごと(30 日)</h2><table><tr><th>ページ</th><th>閲覧</th><th>人数(日ごとの和)</th></tr>{rows_p}</table>
-<h2>外からの参照元(30 日)</h2><table><tr><th>ホスト名</th><th>件数</th></tr>{rows_r}</table></body></html>"""
+<title>ezoe.net 閲覧数</title><style>body{{font-family:sans-serif;margin:16px;color:#111;background:#fff;max-width:760px}}
+table{{border-collapse:collapse;margin:0 0 20px;width:100%}}td,th{{border:1px solid #ccc;padding:3px 8px;text-align:right;font-size:13px}}
+td:first-child,th:first-child{{text-align:left;word-break:break-all}}h2{{font-size:1.15em;margin:28px 0 6px;border-bottom:2px solid #e5e7eb}}
+h3{{font-size:1em;margin:14px 0 4px}}p{{color:#555;font-size:13px}}svg{{margin:4px 0 8px}}
+td.b,th.b{{width:34%;padding:3px 4px}}td.b div{{height:11px;border-radius:2px;min-width:1px}}</style></head><body>
+<h1>ezoe.net 閲覧数</h1>
+<p>直近 30 日(JST): 閲覧 <b>{tv}</b> 回・のべ <b>{tu}</b> 人。今日は {today[1]} 回・{today[2]} 人。
+人数は日ごとの見分け(IP・Cookie は保存しない)。ロボットは除く。棒にポインタで日ごとの値。</p>
+<h2>日ごとの閲覧(30 日)</h2><p>薄い棒=閲覧回数・濃い棒=人数</p>
+{svg_days(series, "#bfdbfe", "#2563eb")}
+<h2>ページごと(30 日)</h2>{bar_table(("ページ", "閲覧", "人数"), top_p, "#93c5fd")}
+<h2>外からの参照元(30 日)</h2>{bar_table(("ホスト名", "件数", ""), top_r, "#a7f3d0")}
+<h2>セキュリティ(攻撃の自動遮断)</h2>{sec_html}
+<h2>日ごとの表</h2><table><tr><th>日</th><th>閲覧</th><th>人数</th></tr>{rows_d}</table>
+</body></html>"""
 
 
 class H(BaseHTTPRequestHandler):

@@ -8,8 +8,15 @@ D=$(cd "$(dirname "$0")" && pwd)
 
 install -m 755 -o root -g root "$D/pvcount.py" /usr/local/bin/pvcount.py
 install -m 644 -o root -g root "$D/pvcount.service" /etc/systemd/system/pvcount.service
+# /stats 用のセキュリティ集計の書き出し係(secguard を読むだけ・15 分ごと)
+install -m 755 -o root -g root "$D/pvcount-sec-export.py" /usr/local/bin/pvcount-sec-export.py
+install -m 644 -o root -g root "$D/pvcount-sec.service" /etc/systemd/system/pvcount-sec.service
+install -m 644 -o root -g root "$D/pvcount-sec.timer" /etc/systemd/system/pvcount-sec.timer
 systemctl daemon-reload
 systemctl enable --now pvcount.service
+systemctl enable --now pvcount-sec.timer
+systemctl start pvcount-sec.service || true
+systemctl restart pvcount.service
 
 # 起動時のファイアウォール(catvpn-hub-firewall.sh)の Caddy→ホストの許可ポートに 3105 を足す
 FW=/usr/local/sbin/catvpn-hub-firewall.sh

@@ -90,7 +90,10 @@ app/public/dashboard.js + dashboard.css(ブラウザ)
 | `groups` | まとまりの並び(`id`・`label`・`order`=その中の札の並び。サービスの id か土台の札の id) |
 | `nodeGroups` | 土台の札をまとまりに入れる(例 `{"@receivers": "receiver"}`)。土台の札の id は `@vps`・`@security`・`@receivers`・`@host:<別ホスト名>`。別ホスト(VPS の土台)はまとまりに入れず土台の段に置き、その上で動くサービスを `links` でつなぐのが推奨 |
 | `hostNames` | 土台の札の表示名(例 `{"@vps": "MAIN-VPS", "example": "EXAMPLE-VPS"}`)。キーは `@vps`(この VPS)または別ホスト名。無ければホスト名のまま表示 |
-| `links[]` | サービス間のつながり `{from: 使う側, to: 使われる側, label: 何を, chain}`。`chain: false` は管理用の VPN などデータの流れでないもの(影響は直接つながる札だけにとどめ、その先へ広げない・細い点線) |
+| `groups[].outline` | `true` でその段を破線の枠+斜体ラベルの「別枠」として描く(外部システムなど、うちの構成の外にあるもの) |
+| `groups[].beside` | 段 id の一覧(例 `["admin", "vpn"]`)。この段をその段々の**右に縦に**並べて縦を節約する(狭い画面では折り返して縦積み)。相手の段が無ければ普通の段として置く |
+| `services[].host` | そのサービスが動く土台。未指定=この VPS(`remote` があればそのホスト)・`""`=どの土台にもつながない(外部クラウド等)。土台へのつながりは自動で持ち、常時は描かず**札にポインタを乗せたときだけ**表示(`links` に同じ組があればそちらの常時表示が優先)。⚠依存先の判定には使わない |
+| `links[]` | サービス間のつながり `{from: 使う側, to: 使われる側, label: 何を, chain, rev}`。`chain: false` は管理用の VPN などデータの流れでないもの(影響は直接つながる札だけにとどめ、その先へ広げない・細い点線)。`rev: true` は**矢印だけ**逆向き=データが届く向きを見せる(送り込み(push)型の取り込み元など。依存・影響の扱いは from/to のまま) |
 | `services[]` | `id`・`name`・`icon`・`group`・`url`・`desc`・`watchdog`(service-watchdog の名前・既定は id)・`probe`(`url`・`min`・`max`・`substr`。無ければ watchdog の http を使う)・`units`・`containers`・`logs`(Caddy の `<名前>.access.log` の名前)・`repo`(/home/debian からの相対) |
 | `services[].remote` | 別ホストのサービス(REMOTE_HOSTS の名前)。ローカルのユニットは見ず、`remoteUnits`(相手の入口の `unit` 行)で状態を出す。応答は `probe` で直接確かめる |
 | `services[].feed` | 別ホストが受け取っているデータの新しさ(REMOTE_FEEDS の feed 名)。しきい値は remote-host-watch と同じ。札に最後の受信・端末の数、詳細に受信の状態を出す |

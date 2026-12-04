@@ -77,6 +77,14 @@ svg.links { position: absolute; inset: 0; pointer-events: none; overflow: visibl
 .lane { position: relative; z-index: 1; display: flex; flex-direction: column; align-items: center; gap: 8px; }
 .lane-label { align-self: flex-start; font-size: 12px; color: var(--dim); letter-spacing: .04em; }
 .lane-group, .lane-base { border-top: 1px dashed var(--line); padding-top: 8px; }
+/* 別枠(外部システムなど): うちの構成の外にあるものを枠線で区別する */
+.lane.lane-outline { border: 1px dashed color-mix(in srgb, var(--dim) 60%, transparent); border-radius: 10px; padding: 6px 10px 10px; }
+.lane.lane-outline .lane-label { font-style: italic; }
+/* beside: 別枠をほかの段の右に縦に並べる。狭い画面では折り返して従来どおり縦積み */
+.lane-row { display: flex; align-items: stretch; gap: 14px; flex-wrap: wrap; }
+.lane-row .lane-col { flex: 1 1 340px; min-width: 0; display: flex; flex-direction: column; }
+.lane-row .lane-side { flex: 0 1 auto; margin-top: 8px; display: flex; flex-direction: column; }
+.lane-row .lane-side .tiles { flex-direction: column; flex-wrap: nowrap; flex: 1; justify-content: space-evenly; }
 .tiles { display: flex; flex-wrap: wrap; justify-content: center; gap: 12px; width: 100%; }
 .tile, .node { --c: var(--unknown); position: relative; display: grid; grid-template-columns: auto 1fr; grid-template-areas: "icon name" "icon state" "meta meta" "spark spark";
   align-items: center; column-gap: 10px; width: 190px; padding: 10px 12px; text-align: start; cursor: pointer;
@@ -192,6 +200,9 @@ details.timeline time { color: var(--dim); font-variant-numeric: tabular-nums; }
 .dep { fill: none; stroke: color-mix(in srgb, var(--c) 80%, var(--text)); stroke-width: 2; stroke-dasharray: 0.1 6; stroke-linecap: round; opacity: .85; transition: opacity .15s, stroke-width .15s; }
 .dep.alert { stroke-width: 2.6; animation: depflow 1s linear infinite; }
 .dep.weak { stroke-width: 1.4; stroke-dasharray: 0.1 4; opacity: .55; }
+/* 稼働する土台(自動のつながり): ふだんは見えず、札にポインタを乗せたときだけその札の分を見せる */
+svg.links .dep.host { pointer-events: none; }
+svg.links .dep.host:not(.hl) { opacity: 0; }
 .lane-group .tiles { flex-wrap: wrap-reverse; }
 @keyframes depflow { to { stroke-dashoffset: -12.2; } }
 .mk path { fill: color-mix(in srgb, var(--c) 80%, var(--text)); }
