@@ -26,6 +26,7 @@ BIND = [a.strip() for a in os.environ.get("PV_BIND", "127.0.0.1,172.17.0.1").spl
 PORT = int(os.environ.get("PV_PORT", "3105"))
 STATE = os.environ.get("PV_STATE", "/var/lib/pvcount/stats.json")
 SEC = os.environ.get("PV_SEC", "/var/lib/pvcount-sec/security.json")   # 攻撃の遮断の集計(pvcount-sec-export が書く・読むだけ)
+SITES = os.environ.get("PV_SITES", "/var/lib/pvcount-sec/sites.json")  # 公開サイトごとの集計(同上)
 ORIGINS = set(os.environ.get("PV_ORIGINS", "https://ezoe.net https://www.ezoe.net").split())
 KEEP_DAYS = int(os.environ.get("PV_KEEP_DAYS", "400"))
 
@@ -128,10 +129,10 @@ def count(path, ref, ip, ua):
         dirty = True
 
 
-def load_sec():
-    """セキュリティの集計(pvcount-sec-export が 15 分ごとに書く)。無ければ None。"""
+def load_json_opt(path):
+    """pvcount-sec-export が 15 分ごとに書く集計。無ければ None。"""
     try:
-        with open(SEC, encoding="utf-8") as f:
+        with open(path, encoding="utf-8") as f:
             d = json.load(f)
         return d if isinstance(d, dict) else None
     except (OSError, ValueError):
@@ -206,8 +207,50 @@ def stats_html():
     top_r = [(hh, n, "") for hh, n in sorted(refs.items(), key=lambda x: -x[1])[:15]]
     rows_d = "".join(f"<tr><td>{e(d)}</td><td>{v}</td><td>{u}</td></tr>" for d, v, u in reversed(series) if v)
 
+    # 公開サイトごとの利用状況(ダッシュボード集計 → pvcount-sec-export 経由。読むだけ)
+    si = load_json_opt(SITES)
+    if si and si.get("sites"):
+        LV = {"ok": ("正常", "#16a34a"), "warn": ("注意", "#d97706"), "crit": ("異常", "#dc2626")}
+        rows = []
+        for s in sorted(si["sites"], key=lambda x: -x.get("total24h", 0)):
+            lv, col = LV.get(s.get("level"), ("不明", "#888"))
+            ph = s.get("perHour") or []
+            mxh = max(ph + [1])
+            mini = "".join(f'<rect x="{i * 5}" y="{(20 - 18 * v / mxh):.1f}" width="4" height="{(18 * v / mxh):.1f}" fill="#93c5fd">'
+                           f'<title>{23 - i} 時間前 {v} 件</title></rect>' for i, v in enumerate(ph))
+            err = f"{s.get('err5xx24h', 0)} / {s.get('err4xx24h', 0)}"
+            ms = s.get("ms")
+            rows.append(f'<tr><td>{e(s.get("name", ""))}<br><small style="color:#888">{e(s.get("host", ""))}</small></td>'
+                        f'<td style="color:{col};font-weight:700">{lv}</td>'
+                        f'<td>{s.get("total24h", 0)}</td><td>{s.get("visitors24h", 0)}</td>'
+                        f'<td>{e(err)}</td><td>{ms if ms is not None else "–"}</td>'
+                        f'<td><svg viewBox="0 0 120 21" width="120" height="21">{mini}</svg></td></tr>')
+        hist = si.get("history") or {}
+        hist_days = sorted({d for h in hist.values() for d in h})
+        hist_html = ""
+        if len(hist_days) >= 2:
+            name_of = {s["id"]: s.get("name", s["id"]) for s in si["sites"]}
+            charts = []
+            for s in sorted(si["sites"], key=lambda x: -x.get("total24h", 0)):
+                h = hist.get(s["id"]) or {}
+                ser = [(d, int(h.get(d, [0, 0])[0]), int(h.get(d, [0, 0])[1])) for d in days30]
+                if not any(v for _, v, _ in ser):
+                    continue
+                charts.append(f"<h3>{e(name_of.get(s['id'], s['id']))}</h3>" + svg_days(ser, "#bfdbfe", "#2563eb", h=90))
+            if charts:
+                hist_html = ("<h2>サイトごとの日ごとの閲覧(30 日・積み上げ)</h2>"
+                             "<p>15 分ごとの集計の積み上げによる概算。人数はその日の 24 時間窓の最大(概算)。"
+                             f"記録は {e(hist_days[0])} から。</p>" + "".join(charts))
+        age = int((time.time() - si.get("updated", 0)) / 60)
+        sites_html = (f"<p>どのサイトも入口(Caddy)の記録からの集計(ロボットや API 呼び出しも含む)。集計 {age} 分前。"
+                      f"右端は直近 24 時間の 1 時間ごとの件数。</p>"
+                      f"<table><tr><th>サイト</th><th>状態</th><th>24h 件数</th><th>人数</th><th>5xx / 4xx</th><th>応答 ms</th><th>24h の推移</th></tr>"
+                      + "".join(rows) + "</table>" + hist_html)
+    else:
+        sites_html = "<p>集計の準備中です(pvcount-sec-export がまだ書き出していません)。</p>"
+
     # セキュリティ(攻撃の自動遮断)。pvcount-sec-export の集計を読むだけ
-    sec = load_sec()
+    sec = load_json_opt(SEC)
     if sec:
         sb = sec.get("daysBans", {})
         sec_series = [(d, int(sb.get(d, 0)), None) for d in days30]
@@ -227,20 +270,22 @@ def stats_html():
         sec_html = "<p>集計の準備中です(pvcount-sec-export がまだ書き出していません)。</p>"
 
     return f"""<!doctype html><html lang="ja"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>ezoe.net 閲覧数</title><style>body{{font-family:sans-serif;margin:16px;color:#111;background:#fff;max-width:760px}}
+<title>サイトの利用状況</title><style>body{{font-family:sans-serif;margin:16px;color:#111;background:#fff;max-width:760px}}
 table{{border-collapse:collapse;margin:0 0 20px;width:100%}}td,th{{border:1px solid #ccc;padding:3px 8px;text-align:right;font-size:13px}}
 td:first-child,th:first-child{{text-align:left;word-break:break-all}}h2{{font-size:1.15em;margin:28px 0 6px;border-bottom:2px solid #e5e7eb}}
 h3{{font-size:1em;margin:14px 0 4px}}p{{color:#555;font-size:13px}}svg{{margin:4px 0 8px}}
 td.b,th.b{{width:34%;padding:3px 4px}}td.b div{{height:11px;border-radius:2px;min-width:1px}}</style></head><body>
-<h1>ezoe.net 閲覧数</h1>
-<p>直近 30 日(JST): 閲覧 <b>{tv}</b> 回・のべ <b>{tu}</b> 人。今日は {today[1]} 回・{today[2]} 人。
-人数は日ごとの見分け(IP・Cookie は保存しない)。ロボットは除く。棒にポインタで日ごとの値。</p>
-<h2>日ごとの閲覧(30 日)</h2><p>薄い棒=閲覧回数・濃い棒=人数</p>
+<h1>サイトの利用状況</h1>
+<h2>公開サイトの一覧(24 時間)</h2>{sites_html}
+<h2>ezoe.net/glider の閲覧(30 日)</h2>
+<p>glider のページだけの詳しい集計(ページの pv.js 由来)。直近 30 日(JST): 閲覧 <b>{tv}</b> 回・のべ <b>{tu}</b> 人。
+今日は {today[1]} 回・{today[2]} 人。人数は日ごとの見分け(IP・Cookie は保存しない)。ロボットは除く。
+薄い棒=閲覧回数・濃い棒=人数。棒にポインタで日ごとの値。</p>
 {svg_days(series, "#bfdbfe", "#2563eb")}
-<h2>ページごと(30 日)</h2>{bar_table(("ページ", "閲覧", "人数"), top_p, "#93c5fd")}
-<h2>外からの参照元(30 日)</h2>{bar_table(("ホスト名", "件数", ""), top_r, "#a7f3d0")}
+<h3>ページごと(30 日)</h3>{bar_table(("ページ", "閲覧", "人数"), top_p, "#93c5fd")}
+<h3>外からの参照元(30 日)</h3>{bar_table(("ホスト名", "件数", ""), top_r, "#a7f3d0")}
 <h2>セキュリティ(攻撃の自動遮断)</h2>{sec_html}
-<h2>日ごとの表</h2><table><tr><th>日</th><th>閲覧</th><th>人数</th></tr>{rows_d}</table>
+<h2>glider の日ごとの表</h2><table><tr><th>日</th><th>閲覧</th><th>人数</th></tr>{rows_d}</table>
 </body></html>"""
 
 

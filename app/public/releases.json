@@ -1,6 +1,23 @@
 {
-  "current": "1.2.3",
+  "current": "1.2.4",
   "releases": [
+    {
+      "version": "1.2.4",
+      "date": "2026-12-04",
+      "notes": {
+        "ja": [
+          "NEW /stats: 先頭に「公開サイトの一覧(24 時間)」。全公開サイト(OGN 地図・NAVLOG・NOTAM・FlightLog・タキカワ・SkyJoy・JP1 地図・FEELDSCOPE・訪問カウンター)の状態・24h 件数・人数・5xx/4xx・応答 ms・1 時間ごとのミニグラフを表に",
+          "NEW /stats: サイトごとの日ごとの閲覧数の積み上げを開始(2 日分たまると 30 日の棒グラフを表示)。pvcount-sec-export がダッシュボードの集計(status.json)から 15 分ごとに書き出す(読むだけ・概算)"
+        ],
+        "en": [
+          "NEW /stats: leads with a 24-hour overview of all public sites (status, requests, visitors, 5xx/4xx, response ms, hourly mini chart)",
+          "NEW /stats: per-site daily view counts now accumulate (30-day bar charts appear once two days of history exist); exported from the dashboard aggregation every 15 min, read-only"
+        ],
+        "he": [
+          "NEW ‎/stats: טבלת מצב 24 שעות לכל האתרים הציבוריים וגרפים יומיים לכל אתר"
+        ]
+      }
+    },
     {
       "version": "1.2.3",
       "date": "2026-12-04",
