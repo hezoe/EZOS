@@ -109,9 +109,11 @@ for rec in "${REMOTE_HOSTS[@]}"; do
     done < <(grep '^disk ' <<< "$st")
     read -r _ ma sw < <(grep '^mem ' <<< "$st")
     item "$HN" mem "$([ "${ma:-9999}" -lt "$MEM_AVAIL_WARN_MB" ] && echo 1 || echo 0)" "空きメモリ" "空き ${ma}MB・スワップ ${sw}%"
+    if grep -q '^backup_age ' <<< "$st"; then   # 入口が backup_age を出すホストだけ判定(il6www3 は DB なしのため出さない)
     ba=$(awk '/^backup_age / { print $2 }' <<< "$st")
     item "$HN" backup "$({ [ "${ba:--1}" -lt 0 ] || [ "$ba" -ge "$BACKUP_MAX_AGE_SEC" ]; } && echo 1 || echo 0)" \
       "相手側の DB バックアップ" "$([ "${ba:--1}" -lt 0 ] && echo なし || echo "最新は約$(( ba / 3600 ))時間前")"
+    fi
     # 再起動待ちの更新は異常ではないので、出たときに 1 回だけ知らせる
     rf="$STATE_DIR/$HN-reboot.notified"
     if grep -q '^reboot_required 1' <<< "$st"; then
