@@ -98,6 +98,7 @@ app/public/dashboard.js + dashboard.css(ブラウザ)
 | `services[].remote` | 別ホストのサービス(REMOTE_HOSTS の名前)。ローカルのユニットは見ず、`remoteUnits`(相手の入口の `unit` 行)で状態を出す。応答は `probe` で直接確かめる |
 | `services[].feed` | 別ホストが受け取っているデータの新しさ(REMOTE_FEEDS の feed 名)。しきい値は remote-host-watch と同じ。札に最後の受信・端末の数、詳細に受信の状態を出す |
 | `services[].logs` に `<ホスト>:<名前>` | 別ホストの入口が集計したアクセス(`site` 行)。ほかのサイトと同じグラフ・アクセスの表に並ぶ |
+| (入口の `secg` 行) | 別ホストの Web 攻撃の自動遮断の集計 `secg <遮断中> <24h の遮断> <24h の攻撃イベント>`。遮断中が 1 以上ならお知らせ(remote_web_block)に出す。入口が `backup_age` 行を出さないホストは DB バックアップの判定をしない |
 | `watchers` | 見張り役として状態を出すユニット |
 | `repos` / `repoScan` | 見るリポジトリ(無ければ repoScan の下を 3 階層まで探す) |
 | `gitUsers` | git を動かしてよい利用者(root は不可) |

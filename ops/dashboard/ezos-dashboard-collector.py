@@ -744,7 +744,7 @@ def read_remote_status(name):
         at = os.path.getmtime(path)
     except OSError:
         return None
-    units, feeds, sites = {}, {}, {}
+    units, feeds, sites, secg = {}, {}, {}, None
     for line in (read(path, "") or "").splitlines()[:200]:
         f = line.split()
         if len(f) == 3 and f[0] == "unit":
@@ -752,6 +752,11 @@ def read_remote_status(name):
         elif len(f) >= 3 and f[0] == "feed" and re.fullmatch(r"[A-Za-z0-9_.-]{1,40}", f[1]):
             try:
                 feeds[f[1]] = [int(x) for x in f[2:8]]
+            except ValueError:
+                pass
+        elif len(f) == 4 and f[0] == "secg":
+            try:
+                secg = {"blockedNow": int(f[1]), "blocked24h": int(f[2]), "attacks24h": int(f[3])}
             except ValueError:
                 pass
         elif len(f) == 9 and f[0] == "site" and re.fullmatch(r"[A-Za-z0-9_.-]{1,40}", f[1]):
@@ -763,7 +768,7 @@ def read_remote_status(name):
                 continue
             sites[f[1]] = {"perMin": pm, "perHour": ph, "total24h": tot, "err5xx24h": e5, "err4xx24h": e4,
                            "err5xx10m": e510, "visitors24h": vis, "remote": name}
-    return {"at": at, "units": units, "feeds": feeds, "sites": sites}
+    return {"at": at, "units": units, "feeds": feeds, "sites": sites, "secg": secg}
 
 
 def feed_status(conf, host, feed, rs):
@@ -992,6 +997,11 @@ def judge(conf, access):
     for name, w in (sec.get("secwatch") or {}).items():
         if w.get("newHigh"):
             add("warn", "sec", "vuln_new_high", name, host=name, n=w["newHigh"])
+    # 別ホストの Web 攻撃遮断(入口の secg 行: 遮断中の数)
+    for host, rs in (S.get("remote") or {}).items():
+        sg = rs.get("secg")
+        if sg and sg.get("blockedNow"):
+            add("info", "sec", "remote_web_block", host, host=host, n=sg["blockedNow"])
     upd = S["updates"]
     if upd.get("pending"):
         add("info", "sec", "updates_pending", "apt", n=upd["pending"])

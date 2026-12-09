@@ -1,6 +1,36 @@
 {
-  "current": "1.2.8",
+  "current": "1.2.10",
   "releases": [
+    {
+      "version": "1.2.10",
+      "date": "2026-12-09",
+      "notes": {
+        "ja": [
+          "NEW ダッシュボード: 別ホストの Web 攻撃の自動遮断を表示。相手の入口の secg 行(遮断中・24 時間の遮断・攻撃イベント)を取り込み、遮断中の IP があればお知らせに「<ホスト>: Web 攻撃で n 件の IP を遮断中」を出す(iland6-www3 の il6secguard と連携)"
+        ],
+        "en": [
+          "NEW Dashboard: shows web-attack auto-blocking on remote hosts. Reads the agent's secg line (blocked now / blocked in 24h / attack events) and raises a notice \"<host>: blocking n IP(s) for web attacks\" (works with il6secguard on iland6-www3)"
+        ],
+        "he": [
+          "NEW לוח בקרה: הצגת חסימה אוטומטית של מתקפות web במארחים מרוחקים (שורת secg)"
+        ]
+      }
+    },
+    {
+      "version": "1.2.9",
+      "date": "2026-12-09",
+      "notes": {
+        "ja": [
+          "CHG remote-host-watch: 入口が backup_age 行を出さないホスト(DB の無い iland6-www3 など)は DB バックアップの鮮度を判定しない"
+        ],
+        "en": [
+          "CHG remote-host-watch: skip the DB-backup freshness check for hosts whose agent does not report backup_age (e.g. iland6-www3, no DB)"
+        ],
+        "he": [
+          "CHG remote-host-watch: דילוג על בדיקת גיבוי DB למארחים ללא backup_age"
+        ]
+      }
+    },
     {
       "version": "1.2.8",
       "date": "2026-12-04",
