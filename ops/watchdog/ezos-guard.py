@@ -111,8 +111,16 @@ def sync_rules(blocked):
     for ip in sorted(blocked):
         fam = "-s"
         ipt("-A", CHAIN, fam, ip, "-j", "DROP")
-    if ipt("-C", "DOCKER-USER", "-j", CHAIN).returncode != 0:
-        ipt("-N", "DOCKER-USER")
+    # 2026-12-11: 「有るか(-C)」だけでは足りない。wg-quick の PostUp が先頭に ACCEPT を差し込むと、
+    # その後ろに取り残されて素通しになる(Docker 更新で実際に発生)。最初の ACCEPT より前に無ければ置き直す。
+    ipt("-N", "DOCKER-USER")
+    lines = ipt("-S", "DOCKER-USER").stdout.splitlines()
+    mine = f"-A DOCKER-USER -j {CHAIN}"
+    pos = next((i for i, l in enumerate(lines) if l == mine), None)
+    first_accept = next((i for i, l in enumerate(lines) if l.endswith("-j ACCEPT")), None)
+    if pos is None or (first_accept is not None and pos > first_accept):
+        while ipt("-D", "DOCKER-USER", "-j", CHAIN).returncode == 0:
+            pass
         ipt("-I", "DOCKER-USER", "1", "-j", CHAIN)
 
 

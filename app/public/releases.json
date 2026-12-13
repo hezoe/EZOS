@@ -1,6 +1,21 @@
 {
-  "current": "1.2.10",
+  "current": "1.2.11",
   "releases": [
+    {
+      "version": "1.2.11",
+      "date": "2026-12-13",
+      "notes": {
+        "ja": [
+          "FIX ezos-guard: 遮断の入口(EZOS-GUARD)が DOCKER-USER の最初の ACCEPT より後ろに回っていたら先頭へ置き直す。受信機 VPN(wg0)の再起動が先頭に ACCEPT を差し込み、遮断が素通しになる場合があった(2026-12-11 の Docker 更新で発生・同日に本番へ反映)"
+        ],
+        "en": [
+          "FIX ezos-guard: move the EZOS-GUARD jump back to the top of DOCKER-USER when it sits behind the first ACCEPT. A wg0 restart could insert an ACCEPT in front and bypass the block (seen after the 2026-12-11 Docker update; fixed in production the same day)"
+        ],
+        "he": [
+          "FIX ezos-guard: החזרת EZOS-GUARD לראש DOCKER-USER כאשר הוא נמצא אחרי ACCEPT"
+        ]
+      }
+    },
     {
       "version": "1.2.10",
       "date": "2026-12-09",
