@@ -1,6 +1,21 @@
 {
-  "current": "1.2.11",
+  "current": "1.2.12",
   "releases": [
+    {
+      "version": "1.2.12",
+      "date": "2026-12-21",
+      "notes": {
+        "ja": [
+          "FIX secguard: 防火壁の遮断の記録(SECGUARD-EGRESS・SECGUARD-CTR)をカーネルの記録だけで判定する。sudo で実行したコマンドに含まれる文字「SECGUARD-EGRESS」を遮断と取り違え、至急の「内部への接続の拒否」を通知していた。logger でこの文字を書いて偽の遮断(専用ユーザーの隔離)を起こせる穴もふさいだ(VPS・JP1 に同日反映)"
+        ],
+        "en": [
+          "FIX secguard: match firewall block logs (SECGUARD-EGRESS / SECGUARD-CTR) only in kernel journal entries. A sudo command line containing \"SECGUARD-EGRESS\" was mistaken for a block and raised an urgent alert, and a forged logger line could trigger a fake block (service quarantine). Deployed to the VPS and JP1 the same day"
+        ],
+        "he": [
+          "FIX secguard: זיהוי רשומות חסימה של חומת האש רק מרשומות הליבה"
+        ]
+      }
+    },
     {
       "version": "1.2.11",
       "date": "2026-12-13",

@@ -21,6 +21,10 @@ Cookie/Authorization は残さない。応答の Content-Type と Location は�
 - `SECGUARD-CTR`: コンテナがホストの禁止ポートや VPN へ出ようとした
 - `SECGUARD-IN`: インターネット側から捨てた通信(走査が常にあるので記録だけ)
 
+secguard は `SECGUARD-EGRESS`・`SECGUARD-CTR` を**カーネルの記録(journald の `_TRANSPORT=kernel`)だけ**で判定する(2026-12-21〜)。
+sudo の記録に含まれるコマンドの文字(例 `iptables -S SECGUARD-EGRESS`)を遮断と取り違えないため。`_TRANSPORT` は送り手が偽れない欄なので、
+`logger` でこの文字を書いて偽の遮断(専用ユーザーの隔離)を起こすこともできない。
+
 ## 検知と対処
 
 | 兆候 | 対処 |

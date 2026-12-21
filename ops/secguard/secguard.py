@@ -501,7 +501,11 @@ def on_journal(j):
             return
     msg = str(msg or "")
     ident = j.get("SYSLOG_IDENTIFIER", "")
-    if "SECGUARD-EGRESS" in msg:
+    # 遮断の記録(SECGUARD-EGRESS/CTR)はカーネルだけが書く。_TRANSPORT は journald が付ける欄で、送り手は偽れない。
+    # 2026-12-21: sudo の記録の中のコマンド「iptables -S SECGUARD-EGRESS」を遮断と取り違えて至急の通知を出した。
+    # logger でこの文字を書くだけで偽の遮断(専用ユーザーの隔離)を起こせる穴でもあったので、カーネルの記録に限る。
+    kernel = j.get("_TRANSPORT") == "kernel"
+    if kernel and "SECGUARD-EGRESS" in msg:
         f = dict(KV.findall(msg))
         uid = int(f.get("UID", "-1") or -1)
         g = UID2GROUP.get(uid)
@@ -511,7 +515,7 @@ def on_journal(j):
             quarantine(g, "内部(EZOS・SSH・登録API・VPN・docker網)へ出ようとした", detail)
         else:
             notify("secguard: 内部への接続の拒否", detail + "\n" + stamp(), "high")
-    elif "SECGUARD-CTR" in msg:
+    elif kernel and "SECGUARD-CTR" in msg:
         global ctr_last
         now = time.time()
         ctr_hits.append(now)
