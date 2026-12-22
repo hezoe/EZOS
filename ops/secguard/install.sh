@@ -20,7 +20,7 @@ python3 -I /usr/local/sbin/secguard.py --make-canaries
 
 # auditd: 公開サービスの専用ユーザーと docker の flightlog(1001)/postgres(70)の実行・管理者の設定の書き換え
 rules=""
-for who in ogn navlog notam takikawa 1001 70; do
+for who in ogn navlog notam takikawa skyjoy ogncomp 1001 70; do   # R-164: skyjoy/ogncomp を追加(2026-12-22)
   uid=$(id -u "$who" 2>/dev/null || echo "$who"); [ "$uid" -eq "$uid" ] 2>/dev/null || continue
   rules+="-a always,exit -F arch=b64 -S execve,execveat -F uid=$uid -k sg_exec"$'\n'
   rules+="-a always,exit -F arch=b32 -S execve,execveat -F uid=$uid -k sg_exec"$'\n'
@@ -41,6 +41,7 @@ systemctl restart systemd-journald
 add_cond() { d="/etc/systemd/system/$1.service.d"; install -d "$d"; sed "s|@GROUP@|$2|" "$SRC/90-secguard.conf" > "$d/90-secguard.conf"; }
 for u in ogn-web ogn-collect ogn-web-drone ogn-web-dropzones ogn-web-amedas ogn-web-wind ogn-notify-receivers; do add_cond "$u" ogn; done
 add_cond navlog navlog; add_cond notam notam; add_cond takikawa-web takikawa
+add_cond skyjoy skyjoy; add_cond ogn-comp ogn-comp   # R-164 (2026-12-22)
 
 install -d -m 0711 /var/lib/secguard; install -d -m 0755 /var/lib/secguard/quarantine
 if [ ! -f /etc/secguard.conf ]; then

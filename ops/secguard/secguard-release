@@ -1,7 +1,7 @@
 #!/bin/bash
 # secguard が隔離した(止めた)サービスを戻す。確かめてから使う。
 #   sudo secguard-release            隔離中の一覧
-#   sudo secguard-release <名前>     印を消して起動し直す(ogn/navlog/notam/takikawa/flightlog/postgres)
+#   sudo secguard-release <名前>     印を消して起動し直す(ogn/navlog/notam/takikawa/skyjoy/ogn-comp/flightlog/postgres)
 set -eu
 Q=/var/lib/secguard/quarantine
 [ "$(id -u)" -eq 0 ] || { echo "sudo で実行してください" >&2; exit 1; }
@@ -16,6 +16,8 @@ case "$g" in
   navlog) units="navlog"; timers=""; wd="navlog" ;;
   notam) units="notam"; timers=""; wd="notam" ;;
   takikawa) units="takikawa-web"; timers=""; wd="takikawa" ;;
+  skyjoy) units="skyjoy"; timers=""; wd="skyjoy" ;;        # R-164 (2026-12-22)
+  ogn-comp) units="ogn-comp"; timers=""; wd="ogn-comp" ;;
   flightlog) units=""; timers=""; wd="flightlog"; ctrs="flightlog-app" ;;
   postgres) units=""; timers=""; wd="flightlog"; ctrs="saas-postgres flightlog-app" ;;
   *)

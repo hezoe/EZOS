@@ -32,7 +32,7 @@ sudo の記録に含まれるコマンドの文字(例 `iptables -S SECGUARD-EGR
 | Web: 弱点探し(`.env`・`wp-`・`.git` など 1 点)・危険な要求(`${jndi:`・`../`・`$(…)`・`${IFS}`・SQL/コマンド注入など 5 点。URL は 16KB まで調べる)・認証の失敗(1 点)が 10 分で 10 点 / 404 が 10 分で 80 件 / 5 分で 3000 件 | その IP を 24 時間遮断(ipset `secguard-ban`・raw PREROUTING)。30 分ごとのまとめ通知 |
 | Web: 探りに HTML 以外の中身を 2xx で返した | 漏れの疑いとして通知(多くのサイトは知らない URL にも `index.html`(text/html)を返すので、それは除く) |
 | 公開サービスのユーザーが内部へ出ようとした(`SECGUARD-EGRESS`) | **そのサービスを隔離(停止)**・至急の通知 |
-| 公開サービスのユーザー(ogn/navlog/notam/takikawa)・docker の flightlog(uid 1001)/postgres(70)がシェル・ネット道具・sudo などを実行した(auditd `sg_exec`) | **隔離**・至急 |
+| 公開サービスのユーザー(ogn/navlog/notam/takikawa/skyjoy/ogncomp)・docker の flightlog(uid 1001)/postgres(70)がシェル・ネット道具・sudo などを実行した(auditd `sg_exec`)。正常な実行は `secguard.py` の `TARGETS` の `exe`(skyjoy は rsync・ssh、ogn-comp は env も) | **隔離**・至急 |
 | 上のうち、docker のコンテナの起動から 120 秒以内の実行(Alpine の起動手順は env・id・sh などを busybox で動かす) | 起動の手順として記録だけ(`exec_container_start`・まとめ通知)。秒数は `CONTAINER_START_GRACE` |
 | 公開サービスのユーザーが sudo を試みた | **隔離**・至急 |
 | 見覚えのない実行・公開サービスの新しい待ち受けポート | 学習期間(設置から 48 時間)は覚えるだけ。その後は**隔離** |
@@ -41,6 +41,7 @@ sudo の記録に含まれるコマンドの文字(例 `iptables -S SECGUARD-EGR
 | アカウント・sudoers・SSH の鍵・secguard 自身の書き換え | 至急ではない高優先の通知 |
 | systemd・/usr/local・WireGuard・cron の書き換え | まとめ通知(apt/dpkg による変更は除く) |
 | SSH のログイン | 通知(SSH は操作者の VPN からだけ届く) |
+| カーネルの監査が止まっている(5 分ごとに `auditctl -s` で確認・2026-12-22 R-166) | 有効に戻して高優先の通知(止まっていた間は実行・おとりの記録が抜けている) |
 
 遮断しないもの: VPN の中(10.0.0.0/8)・docker 網・VPS 自身・`/etc/secguard.conf` の `ALLOW_IPS`。
 常習の発信元の区画は `/etc/secguard.conf` の `BLOCK_NETS`(空白区切りの CIDR)に書くと、期限なしに遮断する(ipset `secguard-block`・raw PREROUTING。
@@ -65,6 +66,7 @@ systemd が起動したもの(親が PID 1)は、サービスの起動として�
 |---|---|
 | ogn | ogn-web・ogn-collect・ogn の取り込みタイマー 5 つ |
 | navlog / notam / takikawa | navlog / notam / takikawa-web |
+| skyjoy / ogn-comp | skyjoy / ogn-comp(2026-12-22 R-164 で追加。それまで見張りから漏れていた) |
 | flightlog | flightlog-app コンテナ |
 | postgres | saas-postgres・flightlog-app コンテナ |
 
@@ -91,6 +93,15 @@ sudo ./install.sh     # ipset/auditd・本体・auditd 規則・journald の上�
 ファイル: `secguard.py`(常駐)・`secguard.service`・`secguard-release`・`secguard-logbudget.{sh,service,timer}`(毎日 04:40)・
 `50-secguard.rules` / `99-secguard-enable.rules`(auditd。Debian の既定では監査が無効のままなので `-e 1` で有効にする)・
 `auditd-secguard.sh`・`zz-secguard-journald.conf`・`90-secguard.conf`。
+
+公開サービスを足すときは(R-164・2026-12-22 の教訓。skyjoy・ogn-comp・pvcount が 1 か月近く漏れていた)、次の 4 か所をそろえる:
+`secguard.py` の `TARGETS`(実行してよいものを `exe` に)・`install.sh` の auditd の `for who` と `add_cond`・`secguard-release` の `case`・
+防火壁の正本 `catvpn-hub/hub/catvpn-hub-firewall.sh` の SVC-EGRESS の対象(`catvpn-fw-check` が毎朝照合する)。
+あわせて service-watchdog の `SERVICES`/`CERT_HOSTS`(`/etc/service-watchdog.conf`)にも足す。
+
+**journald と監査(R-166・2026-12-22)**: この Debian の systemd(252.39-1~deb12u2)は journald の `Audit=` の既定が no で、
+journald が起動・再起動するたびにカーネルの監査を止める(install.sh も journald を再起動する)。`zz-secguard-journald.conf` の
+`Audit=yes` で防ぎ、secguard も 5 分ごとに確かめて戻す。
 
 試し: `sudo python3 -I secguard.py --test-web`(今の Web の記録を最初から読み、遮断の候補を表示するだけ)。
 

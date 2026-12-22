@@ -1,6 +1,27 @@
 {
-  "current": "1.2.12",
+  "current": "1.2.13",
   "releases": [
+    {
+      "version": "1.2.13",
+      "date": "2026-12-22",
+      "notes": {
+        "ja": [
+          "FIX secguard: 後から加わった公開サービス skyjoy・ogn-comp を見張りの対象に加えた(R-164)。それまで乗っ取りの兆候(シェルの実行・内部への接続)を検知・隔離できていなかった。skyjoy は rsync・ssh(さくらへのファイル保管)、ogn-comp は env(招待の道具)を正常な実行として許す。auditd の実行の記録・隔離中は起動させない仕掛け・secguard-release も対応",
+          "FIX secguard: journald が再起動するとカーネルの監査が止まり、実行・おとりファイルの見張りが黙って効かなくなる件を直した(R-166)。この Debian の systemd は journald の Audit= の既定が no のため、zz-secguard-journald.conf で Audit=yes にし、secguard も 5 分ごとに監査の状態を確かめて、止まっていたら戻して知らせる",
+          "DOC secguard: 公開サービスを足すときにそろえる 4 か所(TARGETS・install.sh・secguard-release・防火壁の SVC-EGRESS)を README に記載"
+        ],
+        "en": [
+          "FIX secguard: add the later-added public services skyjoy and ogn-comp to the watched targets (R-164). Signs of compromise (shell execution, connections to internal services) were not detected or quarantined for them before. skyjoy may run rsync/ssh (file storage on Sakura) and ogn-comp may run env (invite tool). auditd exec rules, the start condition while quarantined, and secguard-release were updated too",
+          "FIX secguard: restarting journald turned kernel auditing off, silently disabling exec and canary monitoring (R-166). This Debian systemd defaults journald Audit= to no, so zz-secguard-journald.conf now sets Audit=yes, and secguard checks the audit state every 5 minutes, re-enables it and alerts if it was off",
+          "DOC secguard: README lists the four places to update when adding a public service (TARGETS, install.sh, secguard-release, the firewall SVC-EGRESS)"
+        ],
+        "he": [
+          "FIX secguard: הוספת השירותים הציבוריים skyjoy ו-ogn-comp למעקב (R-164)",
+          "FIX secguard: הפעלה מחדש של journald כיבתה את ביקורת הליבה; כעת Audit=yes ובדיקה כל 5 דקות (R-166)",
+          "DOC secguard: תיעוד ארבעת המקומות לעדכון בעת הוספת שירות ציבורי"
+        ]
+      }
+    },
     {
       "version": "1.2.12",
       "date": "2026-12-21",

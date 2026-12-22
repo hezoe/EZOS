@@ -126,6 +126,11 @@ TARGETS = SITE.get("targets") or {
     "navlog": {"user": "navlog", "units": ["navlog"], "watchdog": ["navlog"], "exe": ["/usr/bin/node"]},
     "notam": {"user": "notam", "units": ["notam"], "watchdog": ["notam"], "exe": ["/usr/bin/node"]},
     "takikawa": {"user": "takikawa", "units": ["takikawa-web"], "watchdog": ["takikawa"], "exe": ["/usr/bin/node"]},
+    # R-164 (2026-12-22): 後から加わった公開サービスが漏れていた。skyjoy はファイル実体をさくらへ rsync(中で ssh)で置く。
+    # ogn-comp は招待の道具を `sudo -u ogncomp env … node tools/invite.mjs` で動かすので env も許す(env の先の実行も別に判定される)。
+    "skyjoy": {"user": "skyjoy", "units": ["skyjoy"], "watchdog": ["skyjoy"],
+               "exe": ["/usr/bin/node", "/usr/bin/rsync", "/usr/bin/ssh"]},
+    "ogn-comp": {"user": "ogncomp", "units": ["ogn-comp"], "watchdog": ["ogn-comp"], "exe": ["/usr/bin/node", "/usr/bin/env"]},
     "flightlog": {"uid": 1001, "docker": ["flightlog-app"], "watchdog": ["flightlog"], "exe": ["/usr/local/bin/node"]},
     "postgres": {"uid": 70, "docker": ["saas-postgres", "flightlog-app"], "watchdog": ["flightlog"],
                  "exe": ["/usr/local/bin/postgres"]},
@@ -710,6 +715,23 @@ def canary_hit(what, detail, group=None):
            "urgent", "rotating_light,lock", force=True)
     log(f"CANARY {what} {detail[:200]}")
 
+def check_audit_enabled():
+    """R-166 (2026-12-22): カーネルの監査が止まっていないか(5 分ごと)。止まっていたら有効に戻して知らせる。
+    この Debian の journald は Audit= の既定が no で、journald の再起動(install.sh・systemd の更新)のたびに監査を止める。
+    zz-secguard-journald.conf の Audit=yes で防ぐが、ほかの原因(auditctl -e 0 など)でも黙って効かなくならないように。
+    戻すのは「本来の状態に戻す」だけなので、observe の設定でも戻す。"""
+    out = subprocess.run(["auditctl", "-s"], capture_output=True, text=True, timeout=10).stdout
+    m = re.search(r"^enabled (\d+)", out, re.M)
+    if not m or m.group(1) != "0":
+        return
+    restored = subprocess.run(["auditctl", "-e", "1"], capture_output=True, timeout=10).returncode == 0
+    event("audit_disabled", restored=restored)
+    log(f"AUDIT カーネルの監査が止まっていた restored={restored}")
+    notify("secguard: カーネルの監査が止まっていました",
+           ("有効に戻しました。" if restored else "戻せませんでした(sudo auditctl -e 1 で戻す)。")
+           + "止まっていた間、公開サービスの実行・おとりファイルへの書き込みは記録されていません。\n"
+           + "心当たり(journald の再起動・systemd の更新)が無ければ乗っ取りの疑い。\n" + stamp(), "high", "warning")
+
 def check_canaries():
     """auditd が止められても気づけるよう、中身・持ち主も照合する"""
     bad = []
@@ -888,6 +910,7 @@ def main():
     audit = Tail(AUDIT_LOG)
     last_listen = 0
     last_canary = time.time()
+    last_auditchk = 0
     while True:
         for f in caddy_logs():
             if f not in tails:
@@ -926,6 +949,12 @@ def main():
                 check_canaries()
             except Exception as e:  # noqa: BLE001
                 log(f"canary: {e}")
+        if time.time() - last_auditchk > 300:
+            last_auditchk = time.time()
+            try:
+                check_audit_enabled()
+            except Exception as e:  # noqa: BLE001
+                log(f"auditchk: {e}")
         digest()
         time.sleep(1)
 
