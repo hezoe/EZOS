@@ -32,7 +32,7 @@ app/public/dashboard.js + dashboard.css(ブラウザ)
 | 全体の様子 | インターネット → 入口(Caddy)→ まとまり別のサービスの札。破線の流れの速さはアクセス量。**サービス間のつながりは点線と矢印**(矢印の先=使われる側・色=使われる側の状態・真ん中に何をやり取りしているか)。下に VPS・セキュリティ・別ホスト・受信機の札 |
 | サーバーの資源 | CPU・メモリ・スワップ・ディスクの計器と 1 時間の推移・通信量・起動時間・再起動の要否 |
 | サービス | 応答(直近 30 分)・プロセス・メモリ・再起動回数・24 時間のアクセス・5xx。行を押すと横から詳細 |
-| セキュリティ | セキュリティの対象(`secTargets`・サーバーとサイトを 1 行ずつ)・隔離中・遮断中の IP の数・24 時間の出来事・脆弱性(secwatch)・証明書の残り日数・OS の更新・見張り役の動作 |
+| セキュリティ | セキュリティの対象(`secTargets`・サーバーとサイトを 1 行ずつ)・セキュリティ台帳の保留(対応待ちと受容を 1 件ずつ・待っていること/受容の理由つき)・隔離中・遮断中の IP の数・24 時間の出来事・脆弱性(secwatch)・証明書の残り日数・OS の更新・見張り役の動作 |
 | コミット | 未コミット・未 push のリポジトリ(全部表示に切替可) |
 | アクセス | サイトごとの 24 時間の件数・訪問者の推計・5xx・1 時間ごと/1 分ごとのグラフ |
 | その他 | バックアップの新しさ・別ホストの見張り・受信機・コンテナ |
@@ -51,10 +51,10 @@ app/public/dashboard.js + dashboard.css(ブラウザ)
 |---|---|---|
 | 5 秒 | CPU・メモリ・スワップ・ロード・通信量・ディスク | /proc・statvfs |
 | 15 秒 | systemd のユニット(状態・メモリ・CPU・再起動回数)・docker のコンテナ | systemctl show・docker ps |
-| 30 秒 | サービスの応答(HTTP・転送は追わない) | service-watchdog の SERVICES または設定の probe |
+| 30 秒 | サービスの応答(HTTP・転送は追わない。`probe.every` で延ばせる) | service-watchdog の SERVICES または設定の probe |
 | 60 秒 | アクセス(Caddy の JSON 記録を続きから読む)・secguard(隔離・遮断・出来事)・secwatch・見張りの失敗回数・別ホスト(remote-host-watch が残した相手の入口の出力 `<名前>-status.txt` も)・受信機・バックアップ・失敗したユニット | |
 | 5 分 | リポジトリ(未コミット・未 push・最後のコミット) | git(持ち主の debian として・書き込みなし) |
-| 5 分 | セキュリティの対象のサイトの応答・台帳の対応待ち | `secTargets[].probes` へ HTTP(転送は追わない)・`secLedger` の JSON |
+| 5 分 | セキュリティの対象のサイトの応答・台帳の対応待ちと保留分 | `secTargets[].probes` へ HTTP(転送は追わない・`bust` も使える)・`secLedger` の JSON |
 | 1 時間 | OS の更新の有無 | apt list --upgradable |
 | 6 時間 | 証明書の残り日数 | CERT_HOSTS へ TLS で接続 |
 
@@ -95,7 +95,7 @@ app/public/dashboard.js + dashboard.css(ブラウザ)
 | `groups[].beside` | 段 id の一覧(例 `["admin", "vpn"]`)。この段をその段々の**右に縦に**並べて縦を節約する(狭い画面では折り返して縦積み)。相手の段が無ければ普通の段として置く |
 | `services[].host` | そのサービスが動く土台。未指定=この VPS(`remote` があればそのホスト)・`""`=どの土台にもつながない(外部クラウド等)。土台へのつながりは自動で持ち、常時は描かず**札にポインタを乗せたときだけ**表示(`links` に同じ組があればそちらの常時表示が優先)。⚠依存先の判定には使わない |
 | `links[]` | サービス間のつながり `{from: 使う側, to: 使われる側, label: 何を, chain, rev}`。`chain: false` は管理用の VPN などデータの流れでないもの(影響は直接つながる札だけにとどめ、その先へ広げない・細い点線)。`rev: true` は**矢印だけ**逆向き=データが届く向きを見せる(送り込み(push)型の取り込み元など。依存・影響の扱いは from/to のまま) |
-| `services[]` | `id`・`name`・`icon`・`group`・`url`・`desc`・`watchdog`(service-watchdog の名前・既定は id)・`probe`(`url`・`min`・`max`・`substr`。無ければ watchdog の http を使う)・`units`・`containers`・`logs`(Caddy の `<名前>.access.log` の名前)・`repo`(/home/debian からの相対) |
+| `services[]` | `id`・`name`・`icon`・`group`・`url`・`desc`・`watchdog`(service-watchdog の名前・既定は id)・`probe`(`url`・`min`・`max`・`substr`・`every`(確かめる間隔の秒・30〜3600・既定 30。相手が共有サーバーの本番などで多すぎるとき)・`bust: true`(前段のキャッシュ(CDN)が答えを溜めるサイトで、毎回違う問い合わせ文字列を付けて本体まで届かせる)。無ければ watchdog の http を使う)・`units`・`containers`・`logs`(Caddy の `<名前>.access.log` の名前)・`repo`(/home/debian からの相対) |
 | `services[].remote` | 別ホストのサービス(REMOTE_HOSTS の名前)。ローカルのユニットは見ず、`remoteUnits`(相手の入口の `unit` 行)で状態を出す。応答は `probe` で直接確かめる |
 | `services[].feed` | 別ホストが受け取っているデータの新しさ(REMOTE_FEEDS の feed 名)。しきい値は remote-host-watch と同じ。札に最後の受信・端末の数、詳細に受信の状態を出す |
 | `services[].logs` に `<ホスト>:<名前>` | 別ホストの入口が集計したアクセス(`site` 行)。ほかのサイトと同じグラフ・アクセスの表に並ぶ |
@@ -105,7 +105,7 @@ app/public/dashboard.js + dashboard.css(ブラウザ)
 | `gitUsers` | git を動かしてよい利用者(root は不可) |
 | `secwatch` | 名前 → secwatch の latest.json |
 | `secTargets[]` | セキュリティの対象(セキュリティ対応のときに必ず確かめるサーバーとサイト)。`id`・`label`・`secwatch`(上の名前)・`remote`(REMOTE_HOSTS の名前)・`certs`(CERT_HOSTS のうちこの対象の分。`"rest"`=どの対象にも書いていない残り全部)・`updates: true`(この VPS の apt)・`probes`(`url`・`label`・`min`・`max`・`substr`。5 分ごと)・`ledger`(台帳の対象に含まれる文字。対応待ちを数える)。色は 証明書の失敗・7 日未満・見張りの失敗・サイトの 3 回続けての失敗=異常、重大な脆弱性の新着・証明書 20 日未満・サイトの 1〜2 回の失敗=注意。サイトの失敗は要対応(site_down)にも出す |
-| `secLedger` / `secLedgerClosed` | セキュリティ台帳(JSON の `risks[]`・`target`・`status`)の場所と、数えない状態(既定「対応済み」「受容(対応しない)」) |
+| `secLedger` / `secLedgerClosed` / `secLedgerDone` | セキュリティ台帳(JSON の `risks[]`・`no`・`sev`・`target`・`title`・`status`・`hold`・`note`)の場所。`secLedgerClosed`(既定「対応済み」「受容(対応しない)」)は対象ごとの対応待ちに数えない。`secLedgerDone`(既定「対応済み」)以外は全部「保留分」として一覧に出す(closed に入るものは受容として後ろに)。各件の `hold` に「何を待っているか/なぜ受容したか」を一言書いておく(無ければ `note` の最初の 1 文) |
 | `ognReceiversUrl` | OGN 受信局の一覧 API(127.0.0.1 のみ) |
 | `accessLogDir` | Caddy のアクセス記録の置き場 |
 

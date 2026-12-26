@@ -164,6 +164,17 @@ table.acc svg.spark { width: 120px; height: 22px; }
 .mini.sectargets li { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 8px; }
 .mini.sectargets li b { min-width: 9em; }
 .mini.sectargets li small { color: var(--dim); }
+/* セキュリティ台帳の保留分(2026-12-26): 横いっぱいに 1 行 1 件・2 行目に待っていること/受容の理由 */
+.mini.secledger { grid-column: 1 / -1; }
+.mini.secledger ul { list-style: none; padding: 0; margin: 0; }
+.mini.secledger li { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 8px; padding: 4px 0; }
+.mini.secledger li + li { border-top: 1px solid var(--line); }
+.mini.secledger li .sev { font-size: 11px; line-height: 16px; padding: 0 6px; border-radius: 8px; border: 1px solid currentColor; }
+.mini.secledger li .sev.crit { color: var(--crit); } .mini.secledger li .sev.warn { color: var(--warn); } .mini.secledger li .sev.info { color: var(--info); }
+.mini.secledger li b { font-variant-numeric: tabular-nums; }
+.mini.secledger li .st, .mini.secledger li .tg { color: var(--dim); font-size: 12px; }
+.mini.secledger li small { flex-basis: 100%; color: var(--dim); padding-inline-start: 3.2em; }
+.mini.secledger li.acc { opacity: .72; }
 details.timeline ul { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 4px; font-size: 12.5px; }
 details.timeline li { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
 details.timeline time { color: var(--dim); font-variant-numeric: tabular-nums; }

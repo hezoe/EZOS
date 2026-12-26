@@ -1,6 +1,27 @@
 {
-  "current": "1.2.14",
+  "current": "1.2.15",
   "releases": [
+    {
+      "version": "1.2.15",
+      "date": "2026-12-26",
+      "notes": {
+        "ja": [
+          "ダッシュボード: セキュリティの欄に「📋 セキュリティ台帳の保留」を追加。台帳で対応済みでないものを1件ずつ並べ、対応待ちには「待っていること」、受容したものには「受容の理由」を添える(台帳の各件の hold。無ければ note の最初の1文)",
+          "ダッシュボード: サービスの応答の確認に every(確かめる間隔の秒・30〜3600)と bust(前段のキャッシュをよけて本体まで届かせる)を追加。共有サーバーで動く外部のサービスも札として見張れるようにした",
+          "ダッシュボード: HTTPS の応答の確認で証明書の束を毎回読み直していたため、外部サイトの応答の時間が実際より10倍前後遅く出ていたのを修正(束は1回だけ読み、検証は今までどおり)"
+        ],
+        "en": [
+          "Dashboard: added “📋 Security ledger on hold” to the Security section, listing every ledger item that is not done, with what each open item is waiting for and why each accepted item was accepted (the item’s hold, or the first sentence of its note)",
+          "Dashboard: service probes now accept every (check interval in seconds, 30–3600) and bust (bypass a front cache to reach the origin), so external services on shared hosting can be watched as cards",
+          "Dashboard: fixed HTTPS probe times for external sites showing about 10 times slower than reality, caused by reloading the CA bundle for every request (it is now loaded once; verification is unchanged)"
+        ],
+        "he": [
+          "לוח המחוונים: נוסף „📋 פריטים בהמתנה ביומן האבטחה” במקטע האבטחה, עם כל פריט ביומן שטרם טופל, מה שכל פריט פתוח ממתין לו ומדוע כל פריט שהתקבל התקבל (שדה hold של הפריט, או המשפט הראשון של note)",
+          "לוח המחוונים: בדיקות התגובה של השירותים מקבלות כעת every (מרווח הבדיקה בשניות, 30–3600) ו-bust (עקיפת מטמון קדמי כדי להגיע לשרת המקור), כך שאפשר לעקוב גם אחרי שירותים חיצוניים באחסון משותף ככרטיסים",
+          "לוח המחוונים: תוקנו זמני התגובה של בדיקות HTTPS לאתרים חיצוניים שהוצגו איטיים פי 10 בערך מהמציאות, בגלל טעינה מחדש של אגד התעודות בכל בקשה (כעת הוא נטען פעם אחת; האימות לא השתנה)"
+        ]
+      }
+    },
     {
       "version": "1.2.14",
       "date": "2026-12-26",

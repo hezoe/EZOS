@@ -20,7 +20,7 @@ EZOS(debian で動く)はこのファイルを読んで画面に出すだけ(EZO
   /etc/ezos-dashboard.json   画面に出すサービスの名前・絵文字・まとまり・公開 URL・リポジトリ・アクセス記録の名前・つながり(links)など
   /etc/service-watchdog.conf SERVICES / CERT_HOSTS / BACKUP_* / しきい値(service-watchdog と同じ値を使う)
   /etc/remote-host-watch.conf REMOTE_HOSTS(別ホストの名前)
-  /etc/ezos-dashboard.json の secTargets・secLedger セキュリティの対象(サーバーとサイト)の一覧と、セキュリティ台帳の場所(2026-12-26)
+  /etc/ezos-dashboard.json の secTargets・secLedger セキュリティの対象(サーバーとサイト)の一覧と、セキュリティ台帳の場所(保留分の一覧も出す・2026-12-26)
 
 使い方: ezos-dashboard-collector.py [--once](1 回だけ集めて標準出力に JSON を出す・試験用)
 """
@@ -395,13 +395,17 @@ class NoRedirect(urllib.request.HTTPRedirectHandler):
         return None
 
 
-_opener = urllib.request.build_opener(NoRedirect)
+# 証明書の束(CA)は 1 回だけ読んで使い回す(問い合わせのたびに読むと、同時の問い合わせで 1 本あたり数百 ms〜数秒に膨らみ、
+# 応答の時間が実際より遅く出ていた・2026-12-26)。証明書とホスト名の検証は既定のとおり行う
+_opener = urllib.request.build_opener(NoRedirect, urllib.request.HTTPSHandler(context=ssl.create_default_context()))
 
 
 def probe_one(p):
     url = str(p.get("url", ""))
     if not re.match(r"^https?://", url):
         return None
+    if p.get("bust"):   # 前段のキャッシュ(CDN)が答えを溜めるサイトは、毎回違う問い合わせ文字列を付けて本体まで届かせる
+        url += ("&" if "?" in url else "?") + "_ezos=" + str(int(time.time() * 1000))
     t0 = time.time()
     code, body, err = None, b"", None
     try:
@@ -426,7 +430,16 @@ def probe_one(p):
 
 
 def collect_probes(conf):
-    items = [(s["id"], s["probe"]) for s in conf.services if s.get("probe")]
+    # probe.every(秒・30〜3600)で確かめる間隔をサービスごとに延ばせる(相手が共有サーバーの本番などで、30 秒ごとは多すぎるとき)
+    now, items = time.time(), []
+    for s in conf.services:
+        p = s.get("probe")
+        if not isinstance(p, dict):
+            continue
+        every = max(30, min(3600, int(num(p.get("every"), 30))))
+        if now - (S["probes"].get(s["id"]) or {}).get("at", 0) < every - 5:
+            continue
+        items.append((s["id"], p))
     if not items:
         return
     with ThreadPoolExecutor(max_workers=min(8, len(items))) as ex:
@@ -868,8 +881,10 @@ def collect_certs(conf):
 #    "certs": ["example.com"] または "rest"(どの対象にも書いていない CERT_HOSTS の残り全部), "updates": true(この VPS の apt),
 #    "probes": [{"url": "https://example.com/", "label": "トップ", "min": 200, "max": 399, "substr": ""}],
 #    "ledger": ["台帳の対象に含まれる文字", ...]}
-# secLedger はセキュリティ台帳(JSON の risks[]: target・status)の場所。secLedgerClosed の状態は数えない。
+# secLedger はセキュリティ台帳(JSON の risks[]: no・sev・target・title・status・hold・note)の場所。secLedgerClosed の状態は
+# 対象ごとの対応待ちに数えない。secLedgerDone(既定「対応済み」)以外は、保留分(security.ledger)として一覧に出す。
 SEC_LEDGER_CLOSED = ["対応済み", "受容(対応しない)"]
+SEC_LEDGER_DONE = ["対応済み"]   # 保留分(security.ledger)に出さない状態
 
 
 def sec_targets_conf(conf):
@@ -898,17 +913,31 @@ def collect_sectargets(conf):
     S["secprobes"] = probes
     path = conf.dash.get("secLedger")
     if not path:
-        S["secledger"] = None
+        S["secledger"] = S["secpending"] = None
         return
     try:
         d = json.loads(read(str(path), "") or "")
     except ValueError:
-        S["secledger"] = None
+        S["secledger"] = S["secpending"] = None
         return
     closed = set(conf.dash.get("secLedgerClosed") or SEC_LEDGER_CLOSED)
     risks = d.get("risks") if isinstance(d, dict) else None
-    S["secledger"] = [str(r.get("target", ""))[:120] for r in (risks if isinstance(risks, list) else [])
-                      if isinstance(r, dict) and str(r.get("status", "")) not in closed]
+    risks = [r for r in (risks if isinstance(risks, list) else []) if isinstance(r, dict)]
+    S["secledger"] = [str(r.get("target", ""))[:120] for r in risks if str(r.get("status", "")) not in closed]
+    # 保留分: secLedgerDone(既定「対応済み」)以外の全部。対応待ちは「何を待っているか」、受容は「なぜ受容したか」を
+    # 台帳の hold に書いておく(無ければ note の最初の 1 文)。closed に入る状態(受容など)は accepted として後ろに並べる
+    done = set(conf.dash.get("secLedgerDone") or SEC_LEDGER_DONE)
+    sev = {"高": 0, "中": 1, "低": 2}
+    pend = []
+    for r in risks:
+        stt = str(r.get("status", ""))
+        if stt in done:
+            continue
+        hold = str(r.get("hold") or "").strip() or re.split(r"(?<=。)", str(r.get("note") or "").strip())[0]
+        pend.append({"no": str(r.get("no", ""))[:12], "sev": str(r.get("sev", ""))[:4], "target": str(r.get("target", ""))[:60],
+                     "title": str(r.get("title", ""))[:140], "status": stt[:20], "hold": hold[:160], "accepted": stt in closed})
+    pend.sort(key=lambda x: (x["accepted"], sev.get(x["sev"], 9), x["no"]))
+    S["secpending"] = pend[:60]
 
 
 def sec_targets_view(conf):
@@ -1156,7 +1185,8 @@ def build(conf, access_tail):
         "gateway": conf.dash.get("gateway"),
         "services": services, "watchers": watchers,
         "containers": S["containers"],
-        "security": dict(S["security"], certs=S["certs"], updates=S["updates"], targets=sec_targets_view(conf)),
+        "security": dict(S["security"], certs=S["certs"], updates=S["updates"], targets=sec_targets_view(conf),
+                         ledger=S.get("secpending")),
         "commits": sorted(S["commits"], key=lambda c: (-(c["dirty"] + c["ahead"]), c["name"])),
         "access": access, "others": S["others"],
     }

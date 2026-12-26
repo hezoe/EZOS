@@ -579,6 +579,19 @@
       cards.append(el('div', { class: 'mini sectargets ' + lvClass(worst(st.map((x) => x.level))) }, el('h3', { text: '🛡 ' + t('secTargets') }),
         el('ul', null, ...st.map(line))));
     }
+    // セキュリティ台帳の保留分(2026-12-26)。対応済み以外を全部並べ、対応待ちは「何を待っているか」、受容は「なぜ受容したか」を添える
+    const lg = sec.ledger;
+    if (Array.isArray(lg)) {
+      const open = lg.filter((x) => !x.accepted), acc = lg.filter((x) => x.accepted);
+      const sevCls = (v) => (v === '高' ? 'crit' : v === '中' ? 'warn' : 'info');
+      const row = (x) => el('li', { class: x.accepted ? 'acc' : null },
+        el('span', { class: 'sev ' + sevCls(x.sev), text: x.sev || '–' }), el('b', { text: x.no }),
+        el('span', { class: 'st', text: x.status }), el('span', { class: 'tg', text: x.target }), el('span', { class: 'ti', text: x.title }),
+        x.hold ? el('small', { text: t(x.accepted ? 'sl.why' : 'sl.wait', { s: x.hold }) }) : null);
+      cards.append(el('div', { class: 'mini secledger ' + (open.length ? 'lv-info' : 'lv-ok') },
+        el('h3', { text: '📋 ' + t('secLedger', { open: open.length, acc: acc.length }) }),
+        lg.length ? el('ul', null, ...open.map(row), ...acc.map(row)) : el('p', { text: t('sl.none') })));
+    }
     const q = sec.quarantine || [];
     cards.append(el('div', { class: 'mini ' + (q.length ? 'lv-crit' : 'lv-ok') }, el('h3', { text: t('quarantine') }),
       q.length ? el('ul', null, ...q.map((x) => el('li', null, el('b', { text: x.name }), ' ', t('since', { ago: fmtAgo(Date.now() / 1000 - x.since) }), el('br'),

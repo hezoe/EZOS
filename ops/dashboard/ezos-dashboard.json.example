@@ -81,6 +81,21 @@
       "containers": [
         "postgres"
       ]
+    },
+    {
+      "id": "extsite",
+      "name": "外部のサイト",
+      "icon": "🌐",
+      "group": "public",
+      "host": "",
+      "url": "https://www.example.org/app/",
+      "probe": {
+        "url": "https://www.example.org/app/api/health",
+        "substr": "\"ok\"",
+        "every": 60,
+        "bust": true
+      },
+      "desc": "共有サーバーで動く外部のサービス(どの土台にもつながない)。応答は 60 秒ごと・キャッシュよけ付き"
     }
   ],
   "watchers": [
@@ -156,7 +171,8 @@
         {
           "url": "https://www.example.org/",
           "label": "トップ",
-          "substr": "Example"
+          "substr": "Example",
+          "bust": true
         }
       ],
       "ledger": [
