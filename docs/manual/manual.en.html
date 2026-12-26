@@ -252,7 +252,7 @@
 <tr><td>Overview</td><td>A picture linking Internet → gateway → service tiles. Tile colour: green = OK, yellow = warning, red = critical. The flow speed of the lines follows traffic. The bottom row shows the VPS, security, remote hosts and receivers.</td></tr>
 <tr><td>Server resources</td><td>CPU, memory, swap and disk gauges with the last hour, network traffic and uptime.</td></tr>
 <tr><td>Services</td><td>Response time (last 30 min), processes, memory, restarts, 24 h traffic and 5xx.</td></tr>
-<tr><td>Security</td><td>secguard quarantines, banned IP count and 24 h events, vulnerabilities (secwatch), certificate days left, OS updates and watcher status.</td></tr>
+<tr><td>Security</td><td>The first card, “🛡 Security targets”, lists the servers and sites to check whenever security work is done, one per line (vulnerabilities, certificates, remote-host checks, site responses and open ledger items; a site that keeps failing also appears under Issues). Below it: secguard quarantines, banned IP count and 24 h events, vulnerabilities (secwatch), certificate days left, OS updates and watcher status.</td></tr>
 <tr><td>Commits / Traffic / Other</td><td>Repositories with uncommitted or unpushed work, per-site traffic (visitors are estimated without storing IPs), backup age, remote hosts, receivers and containers.</td></tr>
 </table>
 <p>Dependencies between services are drawn as <strong>dotted arrows</strong> (the arrow points to what is used; colour = its health; the label says what flows). Hover a tile to highlight only what is connected. When a dependency fails, tiles show “⚠ Depends on” and issues show “Affects: …”. Services on another server (e.g. JP1) and the freshness of data it receives (last received, device count) are shown the same way.</p>

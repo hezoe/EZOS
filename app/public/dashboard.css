@@ -159,6 +159,11 @@ table.acc svg.spark { width: 120px; height: 22px; }
 .mini ul.certs li { display: flex; justify-content: space-between; gap: 8px; }
 .mini ul.certs li span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mini ul.watchers li { display: flex; align-items: center; gap: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* セキュリティの対象(2026-12-26): 横いっぱいに 1 行 1 対象 */
+.mini.sectargets { grid-column: 1 / -1; }
+.mini.sectargets li { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 8px; }
+.mini.sectargets li b { min-width: 9em; }
+.mini.sectargets li small { color: var(--dim); }
 details.timeline ul { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 4px; font-size: 12.5px; }
 details.timeline li { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
 details.timeline time { color: var(--dim); font-variant-numeric: tabular-nums; }

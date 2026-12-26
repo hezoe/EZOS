@@ -120,6 +120,7 @@
       case 'backup_stale': return 'ls -lt /var/backups/db | head';
       case 'updates_pending': return 'apt list --upgradable';
       case 'uncommitted': return `git -C ~/${a.repo} status`;
+      case 'site_down': return /^https?:\/\/[^\s'"`$;|&<>]+$/.test(a.url || '') ? `curl -sI ${a.url}` : '';
       default: return '';
     }
   }
@@ -562,6 +563,22 @@
     const sec = data.security || {};
     const box = section('sec-sec', t('sec.sec'));
     const cards = el('div', { class: 'cards' });
+    // セキュリティの対象(サーバーとサイト・2026-12-26)。セキュリティ対応のときに必ず確かめる先を 1 行ずつ
+    const st = sec.targets || [];
+    if (st.length) {
+      const line = (x) => {
+        const parts = [];
+        if (x.vuln) parts.push(t('st.vuln', { neu: x.vuln.new, high: x.vuln.high }));
+        if (x.cert) parts.push(x.cert.err ? t('st.certErr', { n: x.cert.err }) : t('st.cert', { n: x.cert.minDays }));
+        for (const p of x.probes || []) parts.push(t(p.ok ? 'st.probeOk' : 'st.probeNg', { label: p.label, code: p.code ?? p.err ?? '–' }));
+        if (x.remote) parts.push(x.remote.failing.length ? t('st.remoteNg', { c: x.remote.failing.join(', ') }) : t('st.remoteOk', { n: x.remote.n }));
+        if (x.updates) parts.push(t('st.updates', { n: x.updates }));
+        if (x.ledgerOpen) parts.push(t('st.ledger', { n: x.ledgerOpen }));
+        return el('li', null, el('span', { class: 'dot ' + lvClass(x.level) }), el('b', { text: x.label }), el('small', { text: parts.join(' · ') }));
+      };
+      cards.append(el('div', { class: 'mini sectargets ' + lvClass(worst(st.map((x) => x.level))) }, el('h3', { text: '🛡 ' + t('secTargets') }),
+        el('ul', null, ...st.map(line))));
+    }
     const q = sec.quarantine || [];
     cards.append(el('div', { class: 'mini ' + (q.length ? 'lv-crit' : 'lv-ok') }, el('h3', { text: t('quarantine') }),
       q.length ? el('ul', null, ...q.map((x) => el('li', null, el('b', { text: x.name }), ' ', t('since', { ago: fmtAgo(Date.now() / 1000 - x.since) }), el('br'),

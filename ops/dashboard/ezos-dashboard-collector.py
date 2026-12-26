@@ -12,7 +12,7 @@ EZOS(debian で動く)はこのファイルを読んで画面に出すだけ(EZO
   15 秒  systemd のユニット・docker のコンテナ
   30 秒  サービスの応答(HTTP)
   60 秒  アクセス記録(Caddy)・secguard・見張りの失敗回数・別ホスト・受信機・バックアップ・失敗したユニット
-  5 分   リポジトリ(未コミット・未 push)
+  5 分   リポジトリ(未コミット・未 push)・セキュリティの対象のサイトの応答と台帳の対応待ち
   1 時間 apt の更新の有無
   6 時間 証明書の残り日数
 
@@ -20,6 +20,7 @@ EZOS(debian で動く)はこのファイルを読んで画面に出すだけ(EZO
   /etc/ezos-dashboard.json   画面に出すサービスの名前・絵文字・まとまり・公開 URL・リポジトリ・アクセス記録の名前・つながり(links)など
   /etc/service-watchdog.conf SERVICES / CERT_HOSTS / BACKUP_* / しきい値(service-watchdog と同じ値を使う)
   /etc/remote-host-watch.conf REMOTE_HOSTS(別ホストの名前)
+  /etc/ezos-dashboard.json の secTargets・secLedger セキュリティの対象(サーバーとサイト)の一覧と、セキュリティ台帳の場所(2026-12-26)
 
 使い方: ezos-dashboard-collector.py [--once](1 回だけ集めて標準出力に JSON を出す・試験用)
 """
@@ -861,6 +862,107 @@ def collect_certs(conf):
     S["certs"] = [{"host": h, "days": d, "err": e} for h, (d, e) in zip(hosts, res)]
 
 
+# ── 5 分: セキュリティの対象(2026-12-26) ──────────────────────────────────────
+# /etc/ezos-dashboard.json の secTargets に、セキュリティ対応のときに必ず確かめるサーバーとサイトを並べる。
+#   {"id": "site1", "label": "example.com", "secwatch": "<secwatch の名前>", "remote": "<別ホストの名前>",
+#    "certs": ["example.com"] または "rest"(どの対象にも書いていない CERT_HOSTS の残り全部), "updates": true(この VPS の apt),
+#    "probes": [{"url": "https://example.com/", "label": "トップ", "min": 200, "max": 399, "substr": ""}],
+#    "ledger": ["台帳の対象に含まれる文字", ...]}
+# secLedger はセキュリティ台帳(JSON の risks[]: target・status)の場所。secLedgerClosed の状態は数えない。
+SEC_LEDGER_CLOSED = ["対応済み", "受容(対応しない)"]
+
+
+def sec_targets_conf(conf):
+    out = []
+    for t in (conf.dash.get("secTargets") or [])[:20]:
+        if isinstance(t, dict) and re.fullmatch(r"[A-Za-z0-9_.-]{1,20}", str(t.get("id", ""))):
+            out.append(t)
+    return out
+
+
+def collect_sectargets(conf):
+    prev, probes = S.get("secprobes") or {}, {}
+    for t in sec_targets_conf(conf):
+        for i, p in enumerate((t.get("probes") or [])[:5]):
+            p = {"url": p} if isinstance(p, str) else p
+            if not isinstance(p, dict):
+                continue
+            r = probe_one(p)
+            if not r:
+                continue
+            key = f"{t['id']}#{i}"
+            r["fails"] = 0 if r["ok"] else (prev.get(key) or {}).get("fails", 0) + 1   # 続けて失敗した回数
+            r["url"] = str(p["url"])[:200]
+            r["label"] = str(p.get("label") or re.sub(r"^https?://", "", str(p["url"])))[:40]
+            probes[key] = r
+    S["secprobes"] = probes
+    path = conf.dash.get("secLedger")
+    if not path:
+        S["secledger"] = None
+        return
+    try:
+        d = json.loads(read(str(path), "") or "")
+    except ValueError:
+        S["secledger"] = None
+        return
+    closed = set(conf.dash.get("secLedgerClosed") or SEC_LEDGER_CLOSED)
+    risks = d.get("risks") if isinstance(d, dict) else None
+    S["secledger"] = [str(r.get("target", ""))[:120] for r in (risks if isinstance(risks, list) else [])
+                      if isinstance(r, dict) and str(r.get("status", "")) not in closed]
+
+
+def sec_targets_view(conf):
+    """対象ごとに、脆弱性・証明書・別ホストの見張り・サイトの応答・OS の更新・台帳の対応待ちをまとめ、色(level)を付ける。"""
+    targets = sec_targets_conf(conf)
+    if not targets:
+        return []
+    cw = num(conf.wd.get("CERT_WARN_DAYS"), 20)
+    certs = {c["host"]: c for c in S["certs"]}
+    claimed = {str(h) for t in targets if isinstance(t.get("certs"), list) for h in t["certs"]}
+    sw = S["security"].get("secwatch") or {}
+    remotes = {h["name"]: h for h in (S["others"].get("remoteHosts") or [])}
+    probes = S.get("secprobes") or {}
+    out = []
+    for t in targets:
+        tid, lv = t["id"], []
+        item = {"id": tid, "label": str(t.get("label") or tid)[:30]}
+        w = sw.get(str(t.get("secwatch", "")))
+        if w:
+            item["vuln"] = {"new": w["new"], "high": w["newHigh"], "at": w["at"]}
+            if w["newHigh"]:
+                lv.append("warn")
+        hosts = [h for h in certs if h not in claimed] if t.get("certs") == "rest" else [str(h) for h in (t.get("certs") or [])]
+        cs = [certs[h] for h in hosts if h in certs]
+        if cs:
+            known = [c for c in cs if c["days"] is not None]
+            mn = min(known, key=lambda c: c["days"]) if known else None
+            item["cert"] = {"n": len(cs), "minDays": mn["days"] if mn else None, "minHost": mn["host"] if mn else None,
+                            "err": len(cs) - len(known)}
+            if len(known) < len(cs) or (mn and mn["days"] < 7):
+                lv.append("crit")
+            elif mn and mn["days"] < cw:
+                lv.append("warn")
+        rh = remotes.get(str(t.get("remote", "")))
+        if rh:
+            item["remote"] = {"failing": rh["failing"], "n": len(rh["checks"])}
+            if rh["failing"]:
+                lv.append("crit")
+        if t.get("updates"):
+            item["updates"] = S["updates"].get("pending")
+        ps = [v for k, v in probes.items() if k.split("#")[0] == tid]
+        if ps:
+            item["probes"] = [{k: p[k] for k in ("label", "ok", "code", "ms", "err", "fails")} for p in ps]
+            bad = [p for p in ps if not p["ok"]]
+            if bad:
+                lv.append("crit" if any(p["fails"] >= 3 for p in bad) else "warn")
+        pats = [str(x) for x in (t.get("ledger") or [])[:10] if str(x)]
+        if pats and S.get("secledger") is not None:
+            item["ledgerOpen"] = sum(1 for tg in S["secledger"] if any(p in tg for p in pats))
+        item["level"] = min(lv, key=lambda l: ORDER[l]) if lv else "ok"
+        out.append(item)
+    return out
+
+
 # ── 判定(問題の一覧) ───────────────────────────────────────────────────────
 ORDER = {"crit": 0, "warn": 1, "info": 2, "ok": 3, "unknown": 4}
 
@@ -1002,6 +1104,14 @@ def judge(conf, access):
         sg = rs.get("secg")
         if sg and sg.get("blockedNow"):
             add("info", "sec", "remote_web_block", host, host=host, n=sg["blockedNow"])
+    # セキュリティの対象のサイト(続けて 3 回=15 分以上失敗したら異常)
+    labels = {t["id"]: str(t.get("label") or t["id"])[:30] for t in sec_targets_conf(conf)}
+    for k, p in (S.get("secprobes") or {}).items():
+        if not p["ok"]:
+            tid = k.split("#")[0]
+            # add() の 3 番目の引数が code(問題の種類)なので、HTTP の応答番号は http という名前で渡す
+            add("crit" if p["fails"] >= 3 else "warn", "sec", "site_down", k, name=labels.get(tid, tid), url=p["url"],
+                http=p["code"] if p["code"] is not None else (p["err"] or "-"))
     upd = S["updates"]
     if upd.get("pending"):
         add("info", "sec", "updates_pending", "apt", n=upd["pending"])
@@ -1046,7 +1156,7 @@ def build(conf, access_tail):
         "gateway": conf.dash.get("gateway"),
         "services": services, "watchers": watchers,
         "containers": S["containers"],
-        "security": dict(S["security"], certs=S["certs"], updates=S["updates"]),
+        "security": dict(S["security"], certs=S["certs"], updates=S["updates"], targets=sec_targets_view(conf)),
         "commits": sorted(S["commits"], key=lambda c: (-(c["dirty"] + c["ahead"]), c["name"])),
         "access": access, "others": S["others"],
     }
@@ -1113,11 +1223,12 @@ def main():
         ("commits", 300, lambda: collect_commits(conf)),
         ("updates", 3600, collect_updates),
         ("certs", 6 * 3600, lambda: collect_certs(conf)),
+        ("sectargets", 300, lambda: collect_sectargets(conf)),
         ("conf", 300, conf.load),
         ("save", 300, lambda: save_state(access_tail)),
     ]
     # 重いもの(リポジトリ・更新・証明書)は別の糸で回して、5 秒ごとの書き出しを止めない
-    slow = {"commits", "updates", "certs"}
+    slow = {"commits", "updates", "certs", "sectargets"}
     busy = set()
 
     def run_step(name, fn):

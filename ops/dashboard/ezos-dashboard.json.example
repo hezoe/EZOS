@@ -122,5 +122,46 @@
       "label": "SSH (admin)",
       "chain": false
     }
+  ],
+  "secLedger": "/home/debian/workspace/docs/security/findings.json",
+  "secTargets": [
+    {
+      "id": "vps",
+      "label": "MAIN-VPS",
+      "secwatch": "vps",
+      "certs": "rest",
+      "updates": true,
+      "ledger": [
+        "VPS"
+      ]
+    },
+    {
+      "id": "example",
+      "label": "EXAMPLE-VPS",
+      "remote": "example",
+      "certs": [
+        "app.example.com"
+      ],
+      "ledger": [
+        "EXAMPLE"
+      ]
+    },
+    {
+      "id": "site",
+      "label": "www.example.org",
+      "certs": [
+        "www.example.org"
+      ],
+      "probes": [
+        {
+          "url": "https://www.example.org/",
+          "label": "トップ",
+          "substr": "Example"
+        }
+      ],
+      "ledger": [
+        "example.org"
+      ]
+    }
   ]
 }
