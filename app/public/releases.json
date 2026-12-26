@@ -1,6 +1,24 @@
 {
-  "current": "1.2.15",
+  "current": "1.2.16",
   "releases": [
+    {
+      "version": "1.2.16",
+      "date": "2026-12-26",
+      "notes": {
+        "ja": [
+          "見張り役(service-watchdog): restart_cmd を空にすると、この VPS の外で動くサービスとして再起動せず通知だけにする(3回連続の異常で至急の通知・続く間は6時間ごと・戻ったら復旧の通知。同時多発ガードには数えない)",
+          "見張り役・ezstatus: 確かめる先のアドレスの {ts} を毎回の時刻に置き換え、前段のキャッシュ(CDN)をよけて本体まで届かせる"
+        ],
+        "en": [
+          "Watchdog (service-watchdog): an empty restart_cmd marks a service that runs outside this VPS; it is not restarted, only notified (urgent after 3 failures in a row, reminded every 6 hours while down, then a recovery notice; not counted toward the systemic-outage guard)",
+          "Watchdog and ezstatus: {ts} in a check URL is replaced with the current time on every check, bypassing a front cache (CDN) to reach the origin"
+        ],
+        "he": [
+          "השומר (service-watchdog): ‏restart_cmd ריק מסמן שירות שרץ מחוץ ל-VPS הזה; הוא לא מופעל מחדש, רק נשלחת התראה (דחופה אחרי 3 כשלים ברצף, תזכורת כל 6 שעות כל עוד הוא למטה, ואז הודעת התאוששות; לא נספר במגן התקלה המערכתית)",
+          "השומר ו-ezstatus: ‏{ts} בכתובת הבדיקה מוחלף בזמן הנוכחי בכל בדיקה, כדי לעקוף מטמון קדמי (CDN) ולהגיע לשרת המקור"
+        ]
+      }
+    },
     {
       "version": "1.2.15",
       "date": "2026-12-26",

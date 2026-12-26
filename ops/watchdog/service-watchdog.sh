@@ -1,6 +1,7 @@
 #!/bin/bash
 # service-watchdog: 各公開サービスを L7(HTTPステータス＋内容照合) / 常駐は systemd active で監視し、
 # 連続失敗したサービスだけを個別に再起動する。再起動を実施したら復旧の成否に関わらず ntfy 通知する。
+# restart_cmd が空のもの(この VPS の外で動くサービス)は再起動せず、異常と復旧を通知するだけ(2026-12-26)。
 # 既存 vps-healthcheck(インフラ層/OS再起動)とは役割分担: こちらは L7・サービス個別層のみ。OS等には触れない。
 #
 # 設置: /usr/local/bin/service-watchdog.sh (root実行) / 設定: /etc/service-watchdog.conf
@@ -63,6 +64,8 @@ run_check() {
     [ "$st" = active ] && return 0 || return 1
   fi
   # kind=http
+  # 2026-12-26: target の {ts} は毎回の時刻に置き換える(前段のキャッシュ(CDN)が答えを溜める外部のサイトで、本体まで届かせる)
+  target="${target//\{ts\}/$(date +%s%N)}"
   local bf code sub_ok=1
   bf="$(mktemp)"
   code="$(curl -s -o "$bf" -m "$CURL_TIMEOUT" -w '%{http_code}' "$target" 2>/dev/null)"
@@ -285,7 +288,8 @@ for rec in "${SERVICES[@]}"; do
   if [ -e "$QUAR_DIR/$nm" ]; then log "skip $nm: secguard で隔離中"; remind_quarantine "$nm"; continue; fi
   rm -f "$STATE_DIR/$nm.quar_remind"
   NAME[n]="$nm"; KIND[n]="$kd"; TARGET[n]="$tg"; SMIN[n]="${mn:-0}"; SMAX[n]="${mx:-0}"; SUBSTR[n]="$sb"; RESTART[n]="$rs"
-  if run_check "$kd" "$tg" "${mn:-0}" "${mx:-0}" "$sb"; then OKV[n]=1; else OKV[n]=0; failing+=("$n"); fi
+  # 同時多発ガードに数えるのは、この VPS で再起動できるもの(restart_cmd あり)だけ。外部のサービスの失敗は基盤障害の手がかりにしない
+  if run_check "$kd" "$tg" "${mn:-0}" "${mx:-0}" "$sb"; then OKV[n]=1; else OKV[n]=0; [ -n "$rs" ] && failing+=("$n"); fi
   DET[n]="$CHK_DETAIL"
   n=$((n+1))
 done
@@ -332,6 +336,24 @@ $(stamp) $HOST" default white_check_mark
   fails=$(( $(cat "$fF" 2>/dev/null || echo 0) + 1 )); echo "$fails" > "$fF"
   log "FAIL ${NAME[i]} (${DET[i]}) 連続${fails}/${FAIL_THRESHOLD}"
   [ "$fails" -lt "$FAIL_THRESHOLD" ] && continue
+
+  # 2026-12-26: restart_cmd が空=この VPS からは直せない外部のサービス(共有サーバーなど)。再起動はせず、手動の確認を頼む
+  # 通知だけ送る(至急)。異常が続く間は EXT_REMIND_SEC(既定 6 時間)ごとに思い出させ、戻ったら上の復旧の通知で締める。
+  if [ -z "${RESTART[i]}" ]; then
+    if [ -f "$iF" ] && [ $(( $(now) - $(stat -c %Y "$iF" 2>/dev/null || echo 0) )) -lt "${EXT_REMIND_SEC:-21600}" ]; then
+      log "DOWN ${NAME[i]} 継続中(通知済み)"
+      continue
+    fi
+    : > "$iF"
+    log "DOWN ${NAME[i]} (${DET[i]}) 外部のサービスのため再起動はせず通知だけ"
+    notify "watchdog: ${NAME[i]} DOWN" \
+"🔴 ${NAME[i]} が L7 異常(${FAIL_THRESHOLD}回以上連続)です。この VPS の外で動くサービスのため、自動の再起動はしません。手動で確認してください。
+確認先: ${TARGET[i]//\{ts\}/…}
+状態: ${DET[i]}
+(戻るまで $(( ${EXT_REMIND_SEC:-21600} / 3600 )) 時間ごとにお知らせします)
+$(stamp) $HOST" high rotating_light
+    continue
+  fi
 
   # しきい値到達。冷却中なら再アクションしない(ループ防止。通知は最初のアクション時に済み)
   last="$(cat "$aF" 2>/dev/null || echo 0)"

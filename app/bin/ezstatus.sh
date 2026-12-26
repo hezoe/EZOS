@@ -44,6 +44,7 @@ for rec in "${SERVICES[@]}"; do
   [ "$dtype" = docker ]  && sd="docker"
   l7="-"; healthy=1
   if [ "$kd" = http ]; then
+    tg="${tg//\{ts\}/$(date +%s%N)}"   # {ts}=毎回の時刻(前段のキャッシュをよける・service-watchdog と同じ)
     code="$(curl -s -o /tmp/.ezstatus.$$ -m 3 -w '%{http_code}' "$tg" 2>/dev/null)"; code=$((10#${code:-0}))
     l7="$code"
     { [ "$code" -ge "${mn:-0}" ] && [ "$code" -le "${mx:-0}" ]; } || healthy=0

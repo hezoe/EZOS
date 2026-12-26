@@ -41,6 +41,9 @@ sudo ops/watchdog/install.sh           # 再実行（既存 /etc conf は保持�
 ## 設定の要点（`service-watchdog.conf`）
 `service-watchdog.conf.example` のコメント参照。主なもの:
 - `SERVICES=( "name|kind|target|min|max|substr|restart_cmd" ... )` — 監視対象。kind=http/systemd。
+  - (2026-12-26)**`restart_cmd` を空**にすると、この VPS の外で動くサービス(共有サーバーなど)として扱い、再起動はせず `FAIL_THRESHOLD` 回連続の異常で至急の通知を 1 回、続く間は `EXT_REMIND_SEC`(既定 6 時間)ごとに再通知、戻ったら復旧を通知する。同時多発ガードの数には入れない。
+  - (2026-12-26)**`target` の `{ts}`** は毎回の時刻に置き換わる。前段のキャッシュ(CDN)が答えを溜めるサイトで、本体まで届かせるために `?_x={ts}` のように付ける(`ezstatus.sh` も同じ)。
+  - ここに入れたサービスは、EZOS ダッシュボードで「見張られている」扱いになり、セキュリティの札から見張りの矢印が付く(札にポインタを乗せると表示)。
 - `NTFY_URL` / `NTFY_TOPIC` — 通知先。トピックは秘匿。
 - `NTFY_TOPIC_URGENT`(2026-12-03) — **至急**の通知先。priority が high/urgent(4/5)の通知(停止・再起動しても直らない・隔離・乗っ取りの兆候・VPS の自己修復・JP1 の停止・証明書の期限切れ間近など)だけをここへ送り、回復(default)やお知らせは `NTFY_TOPIC` のまま。ふだんのお知らせに埋もれないよう、スマホではこのトピックだけ「おやすみモードでも鳴らす」にする。未設定なら従来どおり全部 `NTFY_TOPIC`。service-watchdog・remote-host-watch・cert-renewal-check・secguard・catvpn-cert-expiry が読む(vps-healthcheck は `/etc/vps-healthcheck.conf` に同じ行)。
 - `QUAR_REMIND_SEC`(既定 10800)/ `QUAR_QUIET_END`(既定 7) — secguard の隔離が続く間の再通知。隔離から 3 時間後に 1 回目、以後 3 時間ごとに至急のトピックへ(夜 0 時〜7 時は送らず、明けて最初の巡回で 1 回)。隔離が解けたら止まる。`QUAR_DIR` は試験用(既定 `/var/lib/secguard/quarantine`)。
@@ -56,7 +59,7 @@ sudo ops/watchdog/install.sh           # 再実行（既存 /etc conf は保持�
 ## ロジック（service-watchdog）
 1. 全サービスを評価。
 2. 同一巡回で `SYSTEMIC_THRESHOLD` 件以上同時失敗 → 基盤障害の疑いで個別再起動を抑止し通知1本。
-3. それ以外は `FAIL_THRESHOLD` 回**連続**失敗のみ `restart_cmd` → `POST_RESTART_WAIT` 秒後に再チェック → **成否に関わらず通知**。
+3. それ以外は `FAIL_THRESHOLD` 回**連続**失敗のみ `restart_cmd` → `POST_RESTART_WAIT` 秒後に再チェック → **成否に関わらず通知**。`restart_cmd` が空(外部のサービス)なら再起動せず通知だけ(上の設定の要点)。
 4. `COOLDOWN_SEC` 内は同一サービスへ再アクションしない（フラップ防止）。
 5. 環境アラートは状態ベースで重複通知を抑制。
 

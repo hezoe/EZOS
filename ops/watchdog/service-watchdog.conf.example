@@ -66,4 +66,7 @@ SERVICES=(
   "app|http|http://127.0.0.1:8080/|200|200|MyApp|systemctl restart my-app"
   "worker|systemd|my-worker|0|0||systemctl restart my-worker"
   # "site|http|https://app.example.com/|200|399||docker restart my-container"
+  # この VPS の外で動くサービス(共有サーバーなど): restart_cmd を空にすると再起動せず通知だけ。
+  # {ts} は毎回の時刻に置き換わり、前段のキャッシュ(CDN)をよけて本体まで届かせる
+  "extapp|http|https://www.example.org/app/api/health?_ezos={ts}|200|200|\"ok\"|"
 )
