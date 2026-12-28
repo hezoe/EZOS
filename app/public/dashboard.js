@@ -31,9 +31,9 @@
     return e;
   }
   const svgEl = (tag, attrs) => { const e = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const [k, v] of Object.entries(attrs || {})) e.setAttribute(k, v); return e; };
-  const fmtN = (n) => (n === null || n === undefined) ? '–' : Number(n).toLocaleString();
+  const fmtN = (n) => n == null ? '–' : Number(n).toLocaleString();
   function fmtAgo(sec) {
-    if (sec === null || sec === undefined || !isFinite(sec)) return '–';
+    if (sec == null || !isFinite(sec)) return '–';
     sec = Math.max(0, Math.round(sec));
     if (sec < 60) return t('ago.sec', { n: sec });
     if (sec < 3600) return t('ago.min', { n: Math.floor(sec / 60) });
@@ -46,7 +46,7 @@
     return d ? t('dur.dh', { d, h }) : h ? t('dur.hm', { h, m }) : t('dur.m', { m });
   }
   function fmtRate(bps) {
-    if (bps === null || bps === undefined) return '–';
+    if (bps == null) return '–';
     const u = ['B/s', 'KB/s', 'MB/s', 'GB/s']; let i = 0, v = bps;
     while (v >= 1024 && i < u.length - 1) { v /= 1024; i++; }
     return (v >= 10 || i === 0 ? Math.round(v) : v.toFixed(1)) + ' ' + u[i];
@@ -54,6 +54,12 @@
   const fmtClock = (ts) => { if (!ts) return '–'; const d = new Date(ts * 1000); return `${d.getMonth() + 1}/${d.getDate()} ${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
   const lvClass = (lv) => 'lv-' + (lv || 'unknown');
   const worst = (arr) => arr.reduce((w, l) => (LV[l] ?? 4) < (LV[w] ?? 4) ? l : w, 'ok');
+  // サービスの状態の文字(隔離中は段階ではなく「隔離中」)
+  const stateText = (s) => t(s.quarantined ? 'state.quarantined' : 'lvl.' + s.level);
+  // 札の CSS 選択子(id が @ で始まるものは土台の札)
+  const nodeSel = (id) => id.startsWith('@') ? `[data-node="${CSS.escape(id)}"]` : `.tile[data-svc="${CSS.escape(id)}"]`;
+  // 直近 5 分の 1 分あたりの件数
+  const rpm5 = (a) => ((a && a.perMin) || []).slice(-5).reduce((x, y) => x + y, 0) / 5;
 
   // 小さな折れ線(負の値=失敗は赤い印)
   function spark(values, { w = 120, h = 28, max, cls = '', fail = true } = {}) {
@@ -92,6 +98,34 @@
     } }, t('copy'));
   }
   const section = (id, title, ...kids) => el('section', { class: 'card', id }, el('h2', null, title), ...kids);
+
+  /* ---------- L7 と 🛡(セキュリティ監視)の印 ---------- */
+  // t() は未登録のキーでキー名をそのまま返すので、そのときは fallback(外から来た短い文字列・textContent で出す)を使う
+  const tOr = (k, fallback, v) => { const x = t(k, v); return x === 'dash.' + k ? fallback : x; };
+  // L7: HTTP の確認があれば応答の成否、無ければ「L7 なし」+理由
+  function l7Mark(s) {
+    const l = s.l7;
+    if (!l) return null;
+    if (l.kind === 'http') {
+      const p = s.probe;
+      const k = !p ? 'unknown' : p.ok ? 'ok' : 'ng';
+      return { cls: k, text: t('l7.' + k), title: t('l7.label') };
+    }
+    return { cls: 'none', text: t('l7.none'), title: tOr('l7.reason.' + (l.reason || 'no-probe'), l.reason || '') };
+  }
+  function guardMark(s) {
+    const g = s.guard;
+    if (!g) return null;
+    const why = g.reason ? tOr('guard.reason.' + g.reason, g.reason) : '';
+    const text = g.state === 'learning' ? t('guard.learning', { n: g.daysLeft ?? '?' }) : t('guard.' + (g.state || 'none'));
+    return { cls: g.state || 'none', text: '🛡 ' + text, title: t('guard.tip') + (g.group ? ` (${g.group})` : '') + (why ? ' · ' + why : ''), why };
+  }
+  function marks(s) {
+    const l = l7Mark(s), g = guardMark(s);
+    return el('span', { class: 'marks' },
+      l ? el('span', { class: 'mk l7 ' + l.cls, title: l.title, text: l.text }) : null,
+      g ? el('span', { class: 'mk guard ' + g.cls, title: g.title, text: g.text + (g.cls === 'none' && g.why ? ` (${g.why})` : '') }) : null);
+  }
 
   /* ---------- 問題の文と戻し方 ---------- */
   function issueText(i) {
@@ -184,10 +218,39 @@
     const ids = [...reach(node, 'inn')];
     return ids.length ? el('span', { class: 'impact', text: t('impact', { names: ids.map((x) => graph.name[x]).join(', ') }) }) : null;
   }
+  // 「すべて対処」: サーバーが今の要対応から命令文を作り、EZOS の新しい端末の Claude に送る。
+  // 返った端末は、EZOS 本体のタブ(BroadcastChannel)に選ばせる。700 ms 以内に応答が無ければこのタブで開く
+  let fixBusy = false;
+  function openTerm(sid) {
+    let answered = false, bc = null;
+    const go = () => { if (bc) bc.close(); if (!answered) location.href = '/?term=' + encodeURIComponent(sid); };
+    try {
+      bc = new BroadcastChannel('ezos');
+      bc.onmessage = (e) => { if (e.data && e.data.type === 'ezos-term-ack' && e.data.sid === sid) { answered = true; bc.close(); } };
+      bc.postMessage({ type: 'ezos-open-term', sid });
+    } catch { bc = null; }
+    setTimeout(go, 700);
+  }
+  async function fixAll(n) {
+    if (fixBusy || !window.confirm(t('fixallConfirm', { n }))) return;
+    fixBusy = true; render();
+    try {
+      const r = await fetch('/api/dashboard/fixall', { method: 'POST', headers: { 'X-Requested-With': 'ezos', 'Content-Type': 'application/json' }, body: '{}' });
+      const j = await r.json().catch(() => ({}));
+      if (r.status === 429) window.alert(t('fixallLimit'));
+      else if (!r.ok || !j.sid) window.alert(t('fixallErr', { e: j.error || r.status }));
+      else openTerm(j.sid);
+    } catch (e) { window.alert(t('fixallErr', { e: e.name })); }
+    fixBusy = false; render();
+  }
+  const fixAllButton = (n) => el('button', { class: 'fixall', type: 'button', title: t('fixallTitle'), disabled: fixBusy || null, onclick: () => fixAll(n) },
+    '🛠 ' + (fixBusy ? t('fixallBusy') : t('fixall')));
+
   function renderIssues() {
     const list = (data.issues || []);
     const main = list.filter((i) => i.level !== 'info'), info = list.filter((i) => i.level === 'info');
     const box = section('sec-issues', t('sec.issues'));
+    if (main.length) box.firstChild.append(fixAllButton(main.length));
     if (!main.length) box.append(el('p', { class: 'allok' }, '✅ ', t('noIssues')));
     const ul = el('ul', { class: 'issues' });
     const row = (i) => {
@@ -277,35 +340,39 @@
   }
   const badIds = (ids) => [...ids].filter((x) => graph.level[x] === 'crit' || graph.level[x] === 'warn');
 
+  // 依存先が異常/注意のときの札の「⚠ 依存先: 〜」
+  function depBadge(id) {
+    const bad = badIds(reach(id, 'out'));
+    return bad.length ? el('span', { class: 'tile-dep ' + lvClass(worst(bad.map((x) => graph.level[x]))), text: t('depIssue', { names: bad.map((x) => graph.name[x]).join(', ') }) }) : null;
+  }
+
   // 全体の絵: インターネット → 入口 → まとまり別のサービス(つながりを点線で)、その下に土台
   function tile(s) {
     const a = s.access || {}, p = s.probe || {};
-    const rpm = (a.perMin || []).slice(-5).reduce((x, y) => x + y, 0) / 5;
-    const upBad = badIds(reach(s.id, 'out'));
+    const rpm = rpm5(a);
     return el('button', { class: `tile ${lvClass(s.level)}`, type: 'button', 'data-svc': s.id, onclick: () => openDrawer(s.id),
       onmouseenter: () => setFocus(s.id), onfocus: () => setFocus(s.id), title: `${s.name} — ${t('lvl.' + s.level)}` },
       el('span', { class: 'tile-icon', text: s.icon || '⚙️' }),
       el('span', { class: 'tile-name', text: s.name }),
-      el('span', { class: 'tile-state' }, el('span', { class: 'dot' }), t(s.quarantined ? 'state.quarantined' : 'lvl.' + s.level)),
-      el('span', { class: 'tile-meta' },
-        s.feed && s.feed.lastRxSec !== undefined && s.feed.lastRxSec !== null ? el('span', { text: t('lastRx', { ago: fmtAgo(s.feed.lastRxSec) }) }) : null,
+      el('span', { class: 'tile-state' }, el('span', { class: 'dot' }), stateText(s)),
+      el('span', { class: 'tile-meta' }, marks(s),
+        s.feed && s.feed.lastRxSec != null ? el('span', { text: t('lastRx', { ago: fmtAgo(s.feed.lastRxSec) }) }) : null,
         s.feed && s.feed.devTotal ? el('span', { text: t('feedDevices', { on: s.feed.devSeen24h ?? '–', all: s.feed.devTotal }) }) : null,
-        p.ms !== undefined && p.ms !== null ? el('span', { text: p.ok ? `${p.ms} ms` : `✕ ${p.code || p.err || ''}` }) : null,
+        p.ms != null ? el('span', { text: p.ok ? `${p.ms} ms` : `✕ ${p.code || p.err || ''}` }) : null,
         a.total24h !== undefined ? el('span', { text: t('perDay', { n: fmtN(a.total24h) }) }) : null),
-      upBad.length ? el('span', { class: 'tile-dep ' + lvClass(worst(upBad.map((x) => graph.level[x]))), text: t('depIssue', { names: upBad.map((x) => graph.name[x]).join(', ') }) }) : null,
+      depBadge(s.id),
       // 受信の札は件数が少ないので 1 時間ごとの棒(24 時間)、ほかは 1 分ごとの線(60 分)
       s.feed && a.perHour ? bars(a.perHour, { w: 110, h: 22 }) : a.perMin ? spark(a.perMin, { w: 110, h: 22, fail: false, cls: 'tile-spark' }) : null,
       el('span', { class: 'flow', dataset: { rpm: String(rpm), web: s.access ? '1' : '' } }));
   }
   function infraNode(n) {
-    const upBad = badIds(reach(n.id, 'out'));
     return el('button', { class: `tile infra ${lvClass(n.lv)}`, type: 'button', 'data-node': n.id,
       onmouseenter: () => setFocus(n.id), onfocus: () => setFocus(n.id),
       onclick: () => { const x = document.getElementById(n.target); if (x) x.scrollIntoView({ behavior: 'smooth' }); } },
       el('span', { class: 'tile-icon', text: n.icon }), el('span', { class: 'tile-name', text: n.name }),
       el('span', { class: 'tile-state' }, el('span', { class: 'dot' }), t('lvl.' + n.lv)),
       el('span', { class: 'tile-meta' }, ...n.lines.map((x) => el('span', { text: x }))),
-      upBad.length ? el('span', { class: 'tile-dep ' + lvClass(worst(upBad.map((x) => graph.level[x]))), text: t('depIssue', { names: upBad.map((x) => graph.name[x]).join(', ') }) }) : null);
+      depBadge(n.id));
   }
   function renderMap() {
     const d = data, svcs = d.services || [];
@@ -314,7 +381,7 @@
     const gw = d.gateway || {};
     const gwC = (d.containers || []).find((c) => c.name === gw.container);
     const gwLv = !gw.container ? 'ok' : !gwC ? 'unknown' : gwC.state !== 'running' ? 'crit' : 'ok';
-    const totalRpm = Object.values(d.access || {}).reduce((x, a) => x + (a.perMin || []).slice(-5).reduce((p, q) => p + q, 0) / 5, 0);
+    const totalRpm = Object.values(d.access || {}).reduce((x, a) => x + rpm5(a), 0);
     const total24 = Object.values(d.access || {}).reduce((x, a) => x + (a.total24h || 0), 0);
     const map = el('div', { class: 'map' });
     const net = el('div', { class: 'node net', onmouseenter: () => setFocus(null) }, el('span', { class: 'tile-icon', text: '🌐' }),
@@ -416,15 +483,18 @@
       m.append(svgEl('path', { d: 'M0 1L9 5L0 9z' })); defs.append(m);
     }
     s.append(defs);
-    const find = (id) => map.querySelector(id.startsWith('@') ? `[data-node="${CSS.escape(id)}"]` : `.tile[data-svc="${CSS.escape(id)}"]`);
+    const find = (id) => map.querySelector(nodeSel(id));
+    // 位置関係: 下へ / 上へ / 同じ段(つながりのある札は段の一番下に並ぶので、下に弧を描く)。sa/sb=線を出す/受ける辺
+    const edge = (l, ea, eb) => {
+      const A = rel(ea), B = rel(eb);
+      const kind = B.t >= A.b - 4 ? 'down' : B.b <= A.t + 4 ? 'up' : 'row';
+      return { l, A, B, kind, sa: kind === 'up' ? 't' : 'b', sb: kind === 'down' ? 't' : 'b' };
+    };
     const edges = [];
     for (const l of data.links || []) {
       const ea = find(l.from), eb = find(l.to);
       if (!ea || !eb) continue;
-      const A = rel(ea), B = rel(eb);
-      // 位置関係: 下へ / 上へ / 同じ段(つながりのある札は段の一番下に並ぶので、下に弧を描く)
-      const kind = B.t >= A.b - 4 ? 'down' : B.b <= A.t + 4 ? 'up' : 'row';
-      edges.push({ l, A, B, kind, sa: kind === 'up' ? 't' : 'b', sb: kind === 'down' ? 't' : 'b' });
+      edges.push(edge(l, ea, eb));
     }
     // 稼働する土台・見張り(自動): ふだんは見えない(ポインタで表示)。ラベルは付けない(凡例で説明)。
     // 土台の線=ただ使っているだけなので矢印なし・土台の札の辺の中心に集線(fixB)。
@@ -432,10 +502,7 @@
     for (const [he, isWatch] of [...hostEdges.map((e) => [e, false]), ...watchEdges.map((e) => [e, true])]) {
       const ea = find(he.from), eb = find(he.to);
       if (!ea || !eb) continue;
-      const A = rel(ea), B = rel(eb);
-      const kind = B.t >= A.b - 4 ? 'down' : B.b <= A.t + 4 ? 'up' : 'row';
-      edges.push({ l: { from: he.from, to: he.to, chain: false, host: true, watch: isWatch }, A, B, kind,
-        sa: kind === 'up' ? 't' : 'b', sb: kind === 'down' ? 't' : 'b', fixA: isWatch, fixB: !isWatch });
+      edges.push(Object.assign(edge({ from: he.from, to: he.to, chain: false, host: true, watch: isWatch }, ea, eb), { fixA: isWatch, fixB: !isWatch }));
     }
     // 同じ札の同じ辺に複数つながるときは、相手の位置の順に少しずつずらす
     const slots = {};
@@ -482,7 +549,7 @@
     const m = document.querySelector('.map'); if (m) applyFocus(m);
   }
   function applyFocus(map) {
-    const f = focusId && graph.name[focusId] && map.querySelector(focusId.startsWith('@') ? `[data-node="${CSS.escape(focusId)}"]` : `.tile[data-svc="${CSS.escape(focusId)}"]`) ? focusId : null;
+    const f = focusId && graph.name[focusId] && map.querySelector(nodeSel(focusId)) ? focusId : null;
     map.classList.toggle('focus', !!f);
     map.querySelectorAll('.hl').forEach((e) => e.classList.remove('hl'));
     if (!f) return;
@@ -503,7 +570,7 @@
       map.querySelectorAll('svg.links .dep.host').forEach((p) => { if (ks.has(key(p.dataset.from, p.dataset.to))) p.classList.add('hl'); });
       for (const e of show) {
         const other = e.from === f ? e.to : e.from;
-        const eo = map.querySelector(other.startsWith('@') ? `[data-node="${CSS.escape(other)}"]` : `.tile[data-svc="${CSS.escape(other)}"]`);
+        const eo = map.querySelector(nodeSel(other));
         if (eo) eo.classList.add('hl');
       }
     }
@@ -542,8 +609,8 @@
       const restarts = u.reduce((x, y) => x + (y.restarts || 0), 0);
       const localU = u.some((x) => !x.remote);
       tb.append(el('tr', { class: lvClass(s.level), onclick: () => openDrawer(s.id) },
-        el('td', { class: 'nm' }, el('span', { class: 'ico', text: s.icon || '⚙️' }), s.name),
-        el('td', null, el('span', { class: 'dot' }), t(s.quarantined ? 'state.quarantined' : 'lvl.' + s.level)),
+        el('td', { class: 'nm' }, el('span', { class: 'ico', text: s.icon || '⚙️' }), s.name, marks(s)),
+        el('td', null, el('span', { class: 'dot' }), stateText(s)),
         el('td', null, p ? el('span', { class: 'resp' }, p.ok ? `${p.ms} ms` : `✕ ${p.code || p.err || ''}`, spark(p.hist, { w: 70, h: 16 })) : '–'),
         el('td', { class: 'proc' }, ...u.map((x) => el('span', { class: 'chip ' + (x.active === 'active' ? 'ok' : 'bad'), text: (x.remote ? x.remote + ': ' : '') + x.id.replace(/\.service$/, '') })),
           ...c.map((x) => el('span', { class: 'chip ' + (x.state === 'running' ? 'ok' : 'bad'), text: '🐳 ' + x.name }))),
@@ -563,6 +630,16 @@
     const sec = data.security || {};
     const box = section('sec-sec', t('sec.sec'));
     const cards = el('div', { class: 'cards' });
+    // 見張っているサービス(secguard のグループごと。台帳に入ったサービスは自動でここに加わる・2026-12-28)
+    const gg = sec.guards || [];
+    if (gg.length) {
+      const members = (name) => (data.services || []).filter((x) => x.guard && x.guard.group === name).map((x) => x.name);
+      const glv = (g) => (g.state === 'quarantined' ? 'crit' : g.state === 'learning' ? 'info' : 'ok');
+      cards.append(el('div', { class: 'mini guards ' + lvClass(worst(gg.map(glv))) }, el('h3', { text: '🛡 ' + t('guardGroups') }),
+        el('ul', null, ...gg.map((g) => el('li', null, el('span', { class: 'dot ' + lvClass(glv(g)) }), el('b', { text: g.name }),
+          el('span', { class: 'mk guard ' + g.state, text: g.state === 'learning' ? t('guard.learning', { n: g.daysLeft ?? '?' }) : t('guard.' + g.state) }),
+          el('small', { text: [members(g.name).join(', '), t('guardGroupLine', { n: g.n })].filter(Boolean).join(' · ') }))))));
+    }
     // セキュリティの対象(サーバーとサイト・2026-12-26)。セキュリティ対応のときに必ず確かめる先を 1 行ずつ
     const st = sec.targets || [];
     if (st.length) {
@@ -699,10 +776,17 @@
     const dr = hdr.drawer; dr.textContent = '';
     const p = s.probe, a = s.access, issues = (data.issues || []).filter((i) => i.target === s.id);
     dr.append(el('div', { class: 'dr-head ' + lvClass(s.level) }, el('span', { class: 'tile-icon', text: s.icon || '⚙️' }),
-      el('div', null, el('h3', { text: s.name }), el('div', { class: 'tile-state' }, el('span', { class: 'dot' }), t(s.quarantined ? 'state.quarantined' : 'lvl.' + s.level))),
+      el('div', null, el('h3', { text: s.name }), el('div', { class: 'tile-state' }, el('span', { class: 'dot' }), stateText(s))),
       el('button', { class: 'x', type: 'button', 'aria-label': t('close'), onclick: closeDrawer }, '×')));
     if (s.desc) dr.append(el('p', { class: 'sub', text: s.desc }));
     if (s.url) dr.append(el('p', null, el('a', { href: s.url, target: '_blank', rel: 'noopener', text: s.url + ' ↗' })));
+    const l7 = l7Mark(s), gm = guardMark(s);
+    dr.append(el('dl', { class: 'svc-facts' },
+      l7 ? [el('dt', { text: t('l7.label') }), el('dd', { class: l7.cls, text: l7.text + (l7.cls === 'none' && l7.title ? ` — ${l7.title}` : '') })] : null,
+      gm ? [el('dt', { text: t('guard.title') }), el('dd', { class: gm.cls, text: gm.text + (gm.cls === 'none' && gm.why ? ` — ${gm.why}` : '') + (s.guard.group ? ` (${s.guard.group})` : '') })] : null,
+      s.origin ? [el('dt', { text: t('originLabel') }), el('dd', { text: t('origin.' + s.origin) + (s.firstSeen ? ' · ' + t('firstSeenAt', { at: new Date(s.firstSeen * 1000).toLocaleString() }) : '') })] : null,
+      (s.certs || []).length ? [el('dt', { text: t('certsLabel') }), el('dd', null, ...s.certs.map((c) => el('span', { class: 'chip ' + (c.days === null ? 'bad' : c.days < 20 ? 'warn' : 'ok'),
+        text: c.days === null ? `${c.host} ✕` : `${c.host} ${t('daysLeft', { n: c.days })}` })))] : null));
     if (issues.length) dr.append(el('ul', { class: 'issues' }, ...issues.map((i) => { const h = issueHint(i);
       return el('li', { class: lvClass(i.level) }, el('span', { class: 'dot' }), el('span', { class: 'msg', text: issueText(i) }), h ? el('span', { class: 'hint' }, el('code', { text: h }), copyBtn(h)) : null); })));
     const uses = graph.out[s.id] || [], usedBy = graph.inn[s.id] || [];
@@ -718,8 +802,8 @@
       spark(p.hist, { w: 320, h: 40 }));
     const f = s.feed;
     if (f) dr.append(el('h4', { text: '📨 ' + t('feedSection', { label: f.label || '' }) }), el('dl', null,
-      el('dt', { text: t('feedLastRx') }), el('dd', { class: f.level === 'crit' ? 'bad' : f.level === 'warn' ? 'warn' : '', text: f.lastRxSec === null || f.lastRxSec === undefined ? '–' : fmtAgo(f.lastRxSec) }),
-      el('dt', { text: t('feedLastHb') }), el('dd', { text: f.lastHbSec === null || f.lastHbSec === undefined ? '–' : fmtAgo(f.lastHbSec) }),
+      el('dt', { text: t('feedLastRx') }), el('dd', { class: f.level === 'crit' ? 'bad' : f.level === 'warn' ? 'warn' : '', text: fmtAgo(f.lastRxSec) }),
+      el('dt', { text: t('feedLastHb') }), el('dd', { text: fmtAgo(f.lastHbSec) }),
       el('dt', { text: t('feedRx24') }), el('dd', { text: fmtN(f.rx24h) }),
       el('dt', { text: t('feedDevicesLabel') }), el('dd', { text: f.devTotal ? `${f.devSeen24h ?? '–'} / ${f.devTotal}` : '–' }),
       el('dt', { text: t('feedParseErr') }), el('dd', { class: f.parseErr24h ? 'warn' : '', text: fmtN(f.parseErr24h) })),
@@ -731,7 +815,7 @@
       el('dt', { text: t('col.state') }), el('dd', { text: `${u.active} (${u.sub})` }),
       el('dt', { text: t('activeSince') }), el('dd', { text: u.since || '–' }),
       el('dt', { text: t('col.mem') }), el('dd', { text: u.memMB !== null ? `${fmtN(u.memMB)} MB` : '–' }),
-      el('dt', { text: 'CPU' }), el('dd', { text: u.cpuPct !== null && u.cpuPct !== undefined ? `${u.cpuPct}%` : '–' }),
+      el('dt', { text: 'CPU' }), el('dd', { text: u.cpuPct != null ? `${u.cpuPct}%` : '–' }),
       el('dt', { text: t('col.restarts') }), el('dd', { text: fmtN(u.restarts) })),
     el('div', { class: 'hint' }, el('code', { text: `journalctl -u ${u.id} -n 100` }), copyBtn(`journalctl -u ${u.id} -n 100`)));
     for (const c of s.containers || []) dr.append(el('h4', { text: '🐳 ' + c.name }), el('p', { class: 'sub', text: `${c.state} · ${c.status}` }),

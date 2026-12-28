@@ -5,31 +5,31 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
-import { ROOT, readJson } from './store.js';
+import { ROOT, DATA_DIR, readJson } from './store.js';
 
 const pexec = promisify(execFile);
 const CACHE_MS = 10 * 60_000;          // 更新確認の結果を保持する時間
-const LOG_FILE = path.join(ROOT, 'data', 'update.log');
-const STATUS_FILE = path.join(ROOT, 'data', 'update-status.json');
+const LOG_FILE = path.join(DATA_DIR, 'update.log');
+const STATUS_FILE = path.join(DATA_DIR, 'update-status.json');
 const REPO_DIR = path.dirname(ROOT);   // app/ の1つ上 = リポジトリの作業ディレクトリ
 
 let cache = null;                       // { at, result }
 
 // 自分自身が属する systemd unit(複数の EZOS が同居していても取り違えないため)
-export function ownUnit() {
+function ownUnit() {
   try {
     const m = /([A-Za-z0-9_.@\-]+\.service)/.exec(fs.readFileSync('/proc/self/cgroup', 'utf8'));
     return m ? m[1] : '';
   } catch { return ''; }
 }
 
-export function localVersion() {
+function localVersion() {
   try { return JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version || null; }
   catch { return null; }
 }
 
 // "1.2.3" の比較。a が b より新しければ 1、同じなら 0、古ければ -1
-export function compareVersions(a, b) {
+function compareVersions(a, b) {
   const pa = String(a || '').split('.').map((n) => parseInt(n, 10) || 0);
   const pb = String(b || '').split('.').map((n) => parseInt(n, 10) || 0);
   for (let i = 0; i < 3; i += 1) {
@@ -50,7 +50,7 @@ async function git(args, timeout = 20_000) {
 // git remote の URL から releases.json の取得先を組み立てる(GitHub 以外なら null)。
 // raw.githubusercontent は5分キャッシュされ push 直後は古い版を返すため、
 // 即時反映される Contents API を先に試し、失敗したら raw に切り替える。
-export function updateUrlsFromRemote(remote, branch) {
+function updateUrlsFromRemote(remote, branch) {
   const m = /github\.com[:/]+([^/]+)\/([^/.]+)(\.git)?$/.exec(String(remote || '').trim());
   if (!m) return [];
   const [, owner, repo] = m;
@@ -60,10 +60,9 @@ export function updateUrlsFromRemote(remote, branch) {
     `https://raw.githubusercontent.com/${owner}/${repo}/${ref}/app/public/releases.json`,
   ];
 }
-export const rawUrlFromRemote = (remote, branch) => updateUrlsFromRemote(remote, branch)[1] ?? null;
 
 // この設置先の git 状態(更新できるか)
-export async function repoState() {
+async function repoState() {
   try {
     if ((await git(['rev-parse', '--is-inside-work-tree'])) !== 'true') {
       return { git: false, reason: 'not-a-git-repo' };

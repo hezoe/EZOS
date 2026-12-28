@@ -42,6 +42,7 @@ import json
 import os
 import re
 import select
+import signal
 import subprocess
 import sys
 import threading
@@ -118,7 +119,7 @@ ENFORCE = CONF["ACTION"] == "enforce" and not TEST
 # group: 隔離の名前(quarantine のファイル名)。units: 止める systemd ユニット(タイマーも)。
 # docker: 止めるコンテナ。watchdog: service-watchdog の名前(隔離中は起こし直さない)。
 # exe: その uid が実行してよいもの(実体のパス)。ppid が 1(systemd が起動)なら起動として扱う。
-TARGETS = SITE.get("targets") or {
+DEFAULT_TARGETS = {
     "ogn": {"user": "ogn", "units": ["ogn-web", "ogn-collect", "ogn-web-drone", "ogn-web-dropzones", "ogn-web-amedas",
                                     "ogn-web-wind", "ogn-notify-receivers"],
             "timers": ["ogn-web-drone", "ogn-web-dropzones", "ogn-web-amedas", "ogn-web-wind", "ogn-notify-receivers"],
@@ -135,17 +136,112 @@ TARGETS = SITE.get("targets") or {
     "postgres": {"uid": 70, "docker": ["saas-postgres", "flightlog-app"], "watchdog": ["flightlog"],
                  "exe": ["/usr/local/bin/postgres"]},
 }
+TARGETS = {}
 UID2GROUP = {}
-for g, t in TARGETS.items():
-    uid = t.get("uid")
-    if uid is None:
-        try:
-            import pwd
-            uid = pwd.getpwnam(t["user"]).pw_uid
-        except KeyError:
-            continue
-    UID2GROUP[int(uid)] = g
-USER2GROUP = {t["user"]: g for g, t in TARGETS.items() if "user" in t}
+USER2GROUP = {}
+
+# ── 台帳(ezos-registry)から守る対象を読む(2026-12-28) ─────────────────────────────────
+# /var/lib/ezos-registry/registry.json の "guards" が正本。無い・壊れているときは直前の正しい内容を使い、
+# 最初から無ければ上の既定(DEFAULT_TARGETS / SITE の targets)で始める(安全網)。読み直しは SIGHUP と、
+# ファイルの更新時刻の変化(60 秒ごとに確認)。隔離中のグループは読み直しても隔離のまま、台帳から消えても自動では戻さない。
+REGISTRY_PATH = Path(os.environ.get("SECGUARD_REGISTRY", "/var/lib/ezos-registry/registry.json"))
+GUARDS_STATUS = STATE_DIR / "guards.json"
+_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.@:-]{0,63}")
+_EXE_RE = re.compile(r"/[A-Za-z0-9_.+@/-]{1,255}")
+_LIST_FIELDS = ("units", "timers", "docker", "watchdog")
+
+def _is_int(v):
+    return isinstance(v, int) and not isinstance(v, bool)
+
+def parse_guards(data):
+    """registry.json の中身 → TARGETS 形式。境界の検査はここだけで行う。1 件でも不正なら ValueError(全体を採用しない)。"""
+    if not isinstance(data, dict) or not isinstance(data.get("guards"), dict):
+        raise ValueError("guards がありません")
+    out = {}
+    for g, t in data["guards"].items():
+        if not isinstance(g, str) or not _NAME_RE.fullmatch(g):
+            raise ValueError(f"グループ名が不正: {g!r}")
+        if not isinstance(t, dict):
+            raise ValueError(f"{g}: オブジェクトではありません")
+        r = {}
+        user, uid = t.get("user"), t.get("uid")
+        if user is not None:
+            if not isinstance(user, str) or not _NAME_RE.fullmatch(user):
+                raise ValueError(f"{g}: user が不正")
+            r["user"] = user
+        if uid is not None:
+            if not _is_int(uid) or not 1 <= uid <= 4294967294:
+                raise ValueError(f"{g}: uid が不正(root は対象にしない)")
+            r["uid"] = uid
+        if user is None and uid is None:
+            raise ValueError(f"{g}: user か uid が必要")
+        for f in _LIST_FIELDS:
+            v = t.get(f, [])
+            if not isinstance(v, list) or not all(isinstance(x, str) and _NAME_RE.fullmatch(x) for x in v):
+                raise ValueError(f"{g}: {f} が不正")
+            r[f] = list(v)
+        exe = t.get("exe", [])
+        if not isinstance(exe, list) or not all(isinstance(x, str) and _EXE_RE.fullmatch(x) and ".." not in x.split("/")
+                                                 for x in exe):
+            raise ValueError(f"{g}: exe は絶対パスの一覧にしてください")
+        r["exe"] = list(exe)
+        lu = t.get("learnUntil", 0)
+        if isinstance(lu, bool) or not isinstance(lu, (int, float)) or lu < 0:
+            raise ValueError(f"{g}: learnUntil が不正")
+        r["learnUntil"] = int(lu)
+        out[g] = r
+    return out
+
+def build_maps(targets):
+    """TARGETS を差し替え、UID2GROUP / USER2GROUP を作り直す(同じ辞書の中身を入れ替えるので参照は有効なまま)"""
+    uid2, user2 = {}, {}
+    for g, t in targets.items():
+        if "user" in t:
+            user2[t["user"]] = g
+        uid = t.get("uid")
+        if uid is None:
+            try:
+                import pwd
+                uid = pwd.getpwnam(t["user"]).pw_uid
+            except KeyError:
+                continue
+        uid2[int(uid)] = g
+    TARGETS.clear(); TARGETS.update(targets)
+    UID2GROUP.clear(); UID2GROUP.update(uid2)
+    USER2GROUP.clear(); USER2GROUP.update(user2)
+
+build_maps(SITE.get("targets") or DEFAULT_TARGETS)
+
+_reg_seen = {"sig": None}
+reload_requested = False
+
+def load_registry(force=False):
+    """台帳を読み直す。変わっていなければ何もしない。戻り値: 反映したら True"""
+    try:
+        st = REGISTRY_PATH.stat()
+    except OSError:
+        if _reg_seen["sig"] != "missing":
+            _reg_seen["sig"] = "missing"
+            log(f"registry: {REGISTRY_PATH} が読めません(直前の対象のまま)")
+        return False
+    sig = (st.st_mtime_ns, st.st_size)
+    if sig == _reg_seen["sig"] and not force:
+        return False
+    _reg_seen["sig"] = sig
+    try:
+        new = parse_guards(json.loads(REGISTRY_PATH.read_text(encoding="utf-8")))
+    except (OSError, ValueError) as e:
+        log(f"registry: 読めない・不正のため直前の対象のまま: {e}")
+        event("registry_invalid", error=str(e)[:300])
+        return False
+    for g in quarantined:            # 隔離中・台帳から消えたグループは止めたまま・情報も残す
+        if g not in new and g in TARGETS:
+            new[g] = TARGETS[g]
+    build_maps(new)
+    load_quarantined()
+    event("registry_loaded", groups=sorted(new))
+    log(f"registry: {len(new)} グループを読み込み {sorted(new)}")
+    return True
 
 DANGEROUS = {"sh", "bash", "dash", "zsh", "ash", "ksh", "busybox", "nc", "ncat", "netcat", "socat", "curl", "wget",
              "perl", "ruby", "php", "telnet", "ssh", "scp", "sftp", "nmap", "python2", "sudo", "su", "crontab",
@@ -363,6 +459,7 @@ def quarantine(group, why, detail):
            f"他のサービスとシステムは動いています。確かめてから `sudo secguard-release {group}` で戻します。\n{stamp()}",
            "urgent", "rotating_light,stop_sign", force=True)
     log(f"QUARANTINE {group} {why} {detail[:200]}")
+    write_guards_status()
 
 def load_quarantined():
     if QUAR_DIR.exists():
@@ -379,6 +476,44 @@ except (OSError, ValueError):
 
 def learning():
     return time.time() < int(CONF["LEARN_UNTIL"] or 0)
+
+def group_learning(g):
+    """グループごとの学習期間(台帳の learnUntil。新しく加わったサービスは 7 日)。この間は止めずに記録と通知だけ。"""
+    return time.time() < (TARGETS.get(g) or {}).get("learnUntil", 0)
+
+_learn_notice_at = {}
+def learn_notice(g, kind, title, body):
+    """学習中に止めなかった検知の通知。同じグループ・種類は 1 時間に 1 回まで"""
+    now = time.time()
+    if now - _learn_notice_at.get((g, kind), 0) < 3600:
+        return
+    _learn_notice_at[(g, kind)] = now
+    notify(title, body + "\n学習中のため止めていません。\n" + stamp(), "high", "warning")
+
+def guards_state():
+    res = {}
+    for g, t in TARGETS.items():
+        n = sum(1 for k in learned["exe"] if k.startswith(g + ":"))
+        state = "quarantined" if g in quarantined else "learning" if group_learning(g) else "enforce"
+        res[g] = {"state": state, "learnUntil": t.get("learnUntil", 0), "learnedExe": n}
+    return res
+
+_status_last = {"s": None}
+def write_guards_status():
+    """ダッシュボード用の状態(秘密なし・0644)。変わったときだけ書く"""
+    if TEST:
+        return
+    body = json.dumps(guards_state(), ensure_ascii=False, sort_keys=True)
+    if body == _status_last["s"]:
+        return
+    try:
+        tmp = GUARDS_STATUS.with_suffix(".tmp")
+        tmp.write_text(body)
+        os.chmod(tmp, 0o644)
+        tmp.replace(GUARDS_STATUS)
+        _status_last["s"] = body
+    except OSError as e:
+        log(f"guards status write failed: {e}")
 
 def save_learned():
     try:
@@ -652,13 +787,16 @@ def on_audit_event(recs):
             pending_digest["info"].append(f"コンテナ起動中の実行 {g}: {exe} ({argv[:60]})")
             return
         if base in DANGEROUS and not started_by_systemd:
-            event("exec_dangerous", group=g, exe=exe, argv=argv, ppid=ppid, parent=pc)
+            event("exec_dangerous", group=g, exe=exe, argv=argv, ppid=ppid, parent=pc, learning=group_learning(g))
+            if group_learning(g):
+                learn_notice(g, "exec_dangerous", f"secguard: {g} が {base} を実行しました", detail)
+                return
             quarantine(g, f"公開サービスのユーザーが {base} を実行した", detail)
             return
         k = f"{g}:{exe}"
         if k in learned["exe"]:
             return
-        if learning() or started_by_systemd or container_start:
+        if learning() or group_learning(g) or started_by_systemd or container_start:
             learned["exe"][k] = time.time(); save_learned()
             event("exec_learned", group=g, exe=exe, argv=argv, parent=pc)
             pending_digest["info"].append(f"覚えた実行 {g}: {exe}" + ("(systemd が起動)" if started_by_systemd else "(コンテナの起動中)" if container_start else ""))
@@ -812,11 +950,12 @@ def check_listeners():
         g = UID2GROUP.get(uid)
         listen_base.add(k)
         event("listen_new", proto=proto, local=local, uid=uid, group=g)
-        if g and not learning():
+        if g and not learning() and not group_learning(g):
             quarantine(g, "公開サービスのユーザーが新しいポートで待ち受けた", f"{proto} {local} uid={uid}")
         else:
             learned["listen"] = sorted(listen_base); save_learned()
-            notify("secguard: 新しい待ち受けポート", f"{proto} {local} uid={uid}\n心当たりが無ければ確かめてください。\n{stamp()}", "high")
+            note = "\n学習中のため止めていません。" if g and group_learning(g) else ""
+            notify("secguard: 新しい待ち受けポート", f"{proto} {local} uid={uid}\n心当たりが無ければ確かめてください。{note}\n{stamp()}", "high")
 
 # ── まとめ通知 ─────────────────────────────────────────────────────────────────────
 # 2026-12-03: 30 分ごとのまとめは「設定の書き換え」があったときだけ送る。自動の遮断(手を動かす必要が無い)と記録は
@@ -878,6 +1017,10 @@ def journal_reader(q):
                 pass
         p.wait(); time.sleep(5)
 
+def _on_sighup(signum, frame):
+    global reload_requested
+    reload_requested = True
+
 def main():
     os.umask(0o077)
     STATE_DIR.mkdir(parents=True, exist_ok=True)
@@ -902,7 +1045,12 @@ def main():
         for ip, b in sorted(bans.items(), key=lambda x: x[1]["until"]):
             print(f"  {ip:16} {b['reason']}  {b['detail'][:90]}")
         return
-    restore_bans(); load_blocklist(); load_quarantined()
+    restore_bans(); load_blocklist()
+    signal.signal(signal.SIGHUP, _on_sighup)
+    if not load_registry(force=True):
+        log("registry: 台帳が無いので既定の対象で始めます")
+    load_quarantined()
+    write_guards_status()
     log(f"secguard start enforce={ENFORCE} learning={learning()} targets={UID2GROUP}")
     q = collections.deque()
     threading.Thread(target=journal_reader, args=(q,), daemon=True).start()
@@ -911,7 +1059,16 @@ def main():
     last_listen = 0
     last_canary = time.time()
     last_auditchk = 0
+    last_reg = time.time()
     while True:
+        global reload_requested
+        if reload_requested or time.time() - last_reg > 60:
+            forced, reload_requested, last_reg = reload_requested, False, time.time()
+            try:
+                load_registry(force=forced)
+                write_guards_status()
+            except Exception as e:  # noqa: BLE001
+                log(f"registry reload: {e}")
         for f in caddy_logs():
             if f not in tails:
                 tails[f] = Tail(f)

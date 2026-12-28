@@ -5,10 +5,8 @@ import { fileURLToPath } from 'node:url';
 
 export const ROOT = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 export const DATA_DIR = path.join(ROOT, 'data');
-export const WORKSPACE_DIR = path.join(path.dirname(ROOT), 'workspace');
 
 fs.mkdirSync(DATA_DIR, { recursive: true, mode: 0o700 });
-fs.mkdirSync(WORKSPACE_DIR, { recursive: true });
 
 export function readJson(name, fallback) {
   const file = path.join(DATA_DIR, name);

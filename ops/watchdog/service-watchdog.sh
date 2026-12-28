@@ -11,6 +11,22 @@ set -u
 CONF="${1:-/etc/service-watchdog.conf}"
 # shellcheck source=/dev/null
 [ -r "$CONF" ] && . "$CONF" || { echo "conf読込失敗: $CONF" >&2; exit 1; }
+
+# 台帳(ezos-registry)が作る SERVICES / CERT_HOSTS(2026-12-28)。あれば CONF の値を置き換える(無ければ CONF のまま)。
+# 中身は restart_cmd を eval するので、root の持ち物・root 以外が書き込めない普通のファイルでなければ読まない。
+# REGISTRY_WATCHDOG_FILE / REGISTRY_WATCHDOG_UID は試験用(CONF か環境で上書き。既定は台帳の本物と root)。
+: "${REGISTRY_WATCHDOG_FILE:=/var/lib/ezos-registry/watchdog.sh}"; : "${REGISTRY_WATCHDOG_UID:=0}"
+# registry-source-begin
+if [ -e "$REGISTRY_WATCHDOG_FILE" ] || [ -L "$REGISTRY_WATCHDOG_FILE" ]; then
+  if [ -f "$REGISTRY_WATCHDOG_FILE" ] && [ ! -L "$REGISTRY_WATCHDOG_FILE" ] && _st=$(stat -c '%u %a' "$REGISTRY_WATCHDOG_FILE" 2>/dev/null) \
+     && [ "${_st% *}" = "$REGISTRY_WATCHDOG_UID" ] && [ $(( 8#${_st#* } & 8#022 )) -eq 0 ]; then
+    # shellcheck source=/dev/null
+    . "$REGISTRY_WATCHDOG_FILE" || echo "台帳の watchdog.sh の読込失敗: $REGISTRY_WATCHDOG_FILE" >&2
+  else
+    echo "台帳の watchdog.sh を読まない(root の持ち物・他者書込不可の普通のファイルではない): $REGISTRY_WATCHDOG_FILE" >&2
+  fi
+fi
+# registry-source-end
 : "${NTFY_URL:?}"; : "${NTFY_TOPIC:?}"; : "${STATE_DIR:?}"
 : "${FAIL_THRESHOLD:=3}"; : "${COOLDOWN_SEC:=900}"; : "${POST_RESTART_WAIT:=8}"
 : "${CURL_TIMEOUT:=6}"; : "${SYSTEMIC_THRESHOLD:=3}"

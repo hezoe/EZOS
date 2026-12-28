@@ -14,13 +14,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { HOME } from './env.js';
 import { getCwd } from './termstate.js';
+import { sanitizeSid, sessionName } from './tmux.js';
+import { DATA_DIR } from './store.js';
 
-const TRANSCRIPTS_DIR = new URL('../data/transcripts/', import.meta.url).pathname;
+const TRANSCRIPTS_DIR = path.join(DATA_DIR, 'transcripts');
 const PROJECTS_ROOT = path.join(HOME, '.claude', 'projects');
 const TAIL_BYTES = 4 * 1024 * 1024;   // 記録は巨大になり得るので末尾だけ読む
 const BLOCK_MAX = 100 * 1000;         // 1ブロックの上限(表示・クリップボード保護)
-
-const sanitizeSid = (s) => String(s || '').replace(/[^\w-]/g, '').slice(0, 20);
 
 // transcript として読んでよいパスか(~/.claude/projects 配下の .jsonl のみ。
 // サイドチャネルはフックが書くので信用できるが、万一の書き換えに備えて境界を守る)
@@ -32,7 +32,7 @@ function isTranscriptPath(p) {
 async function transcriptFor(name) {
   // 1) サイドチャネル(フックがプロンプトごとに更新)
   try {
-    const j = JSON.parse(fs.readFileSync(path.join(TRANSCRIPTS_DIR, `ez_${name}.json`), 'utf8'));
+    const j = JSON.parse(fs.readFileSync(path.join(TRANSCRIPTS_DIR, `${sessionName(name)}.json`), 'utf8'));
     if (j.path && isTranscriptPath(j.path) && fs.existsSync(j.path)) return path.resolve(j.path);
   } catch { /* フォールバックへ */ }
   // 2) 現在ディレクトリ → プロジェクト slug → 最新の .jsonl

@@ -40,19 +40,22 @@
 
 ```
 app/
-  server.js         HTTP/WSサーバー・ルーティング・ページ描画(UA判定)・認証
+  server.js         入口と門の順番(静的→独自ヘッダー検査→ログイン前→認証)・WS・bind。経路は routes/ の表
+  routes/           経路の表(Route[]): page(画面・静的)・auth(パスキー)・files(EZeditor/EZbrowser)・
+                    termapi(端末)・system(更新・使用量)・dashboard(ダッシュボード)
+  lib/http.js       JSON応答・本文読み取り・送信元IP・監査の記録・表示言語
+  lib/session.js    challenge・ログイン前の回数制限・セッショントークンと Cookie(属性はここだけ)
+  lib/authnotify.js 認証イベントの ntfy 通知・端末の記憶・失敗の連続の検知
   setup.js          config.json 生成・セットアップキー発行(環境変数で値指定可)
   lib/store.js      JSONストレージ・config読込
   lib/term.js       WebSocket⇔pty(tmux)ブリッジ
   lib/termstate.js  tmuxペイン解析によるセッション状態取得・タイトル・CWD・キー送信
   lib/tmux.js       tmuxソケット分離(-L ezos<port>)ヘルパ
   lib/filemgr.js    EZbrowser/EZeditor のファイル操作バックエンド(パス安全化)
-  lib/claude.js     claudeヘッドレス実行(残存チャットAPI用。認証後UIなし)
-  lib/audit.js      監査ログ配信モジュール(現在サーバーに未接続)
   bin/ez-hook.sh    Claude Codeフック→ハートビート(送信先エンドポイントは現状未実装)
   public/           フロントエンド(term.js / ezbrowser.js / ezeditor.js / ezhl.js /
-                    audit.js / app.js / app.css / ezeditor.css / favicon.svg)
-  data/*.json       config / credentials / auth_tokens / terminals / conversations
+                    app.js / app.css / ezeditor.css / favicon.svg)
+  data/*.json       config / credentials / auth_tokens / terminals
 ```
 
 ---
@@ -88,7 +91,6 @@ app/
 | メソッド | パス | 用途 | 応答 |
 |---|---|---|---|
 | POST | `/api/logout` | ログアウト | `{ok}` |
-| GET | `/api/status` | Claude Code ログイン状態（`~/.claude/.credentials.json` 有無） | `{claudeLoggedIn}` |
 | GET | `/api/term/view` | 全ターミナルの一覧＋状態 | `{terminals:[{sid,title,state,question?,options?}]}` |
 | GET | `/api/term/cwd?sid=` | ターミナルの現在ディレクトリ | `{cwd}` |
 | POST | `/api/term/add` | ターミナル追加（`{title?,dir?,kind?}`。`kind:"claude"` は起動時に `claude` を投入） | `{terminal:{sid,title}}` |
@@ -114,15 +116,8 @@ app/
 | GET | `/api/fs/download?dir=&name=` | 単一ファイルDL（octet-stream, attachment） |
 | POST | `/api/fs/archive` | 複数を tar.gz でDL（`tar` を spawn。シェル注入なし） |
 
-### 4.4 残存 API（サーバーに実装あり・認証後UIは無し ＝ レガシー）
-`lib/claude.js` の `runClaude` を用いた旧チャット機能。エンドポイントは動作するが、認証後アプリからは呼ばれない（`app.js` のチャットUIは無認証ログイン画面専用）。
-| メソッド | パス | 用途 |
-|---|---|---|
-| GET | `/api/conversations` | 会話一覧 |
-| GET | `/api/conversation?id=` | 会話取得 |
-| POST | `/api/conversation-delete` | 会話削除 |
-| POST | `/api/stop` | 実行中Claudeの停止 |
-| POST | `/api/chat`（SSE） | Claude 実行＋ストリーム（`meta/init/delta/thinking/tool/done/error`、15秒ごと `: ping`） |
+### 4.4 廃止した API
+旧チャット機能(`/api/chat`・`/api/conversations` など)と `/api/status` は削除した(認証後UIが無く、呼ぶ所が無かったため)。ログイン後に叩くと `404 unknown endpoint`。
 
 ### 4.5 静的配信・ページ
 - `GET /assets/*` → `public/` 配下。`GET /vendor/*` → node_modules の xterm.js。
@@ -291,7 +286,6 @@ app/
 | `credentials.json` | 登録済みパスキー配列（`id, publicKey, counter, transports, label, createdAt`） |
 | `auth_tokens.json` | 有効セッショントークン → 失効時刻(ms) のマップ |
 | `terminals.json` | タブ登録（`{terminals:[{sid,title}], updatedAt}`。`sid` は `t`＋16進） |
-| `conversations.json` | 旧チャット履歴（残存機能用。自動生成） |
 
 - **`setup.js`**: 初回に `config.json` を生成。環境変数 `EZOS_RPID/EZOS_ORIGIN/EZOS_PORT/EZOS_USERNAME/EZOS_SETUP_KEY` を尊重。`--regen-setup-key` で setupKey のみ再発行。
 
@@ -301,8 +295,8 @@ app/
 
 - **開発ハブ / セッション管制塔 / カンバン / 確認待ち受信箱**: `lib/hub.js`・`public/hub.js` は**存在しない**。UI 要素（`#hub-tabs` 等）も無し。README の記述は構想段階。
 - **ハートビート（beat）パイプライン**: `bin/ez-hook.sh` は残るが、受け口の `POST /api/beat` は **server.js に未実装**。よって Claude フック → 状態 push は機能していない。現在の状態表示は 10章の on-demand ペイン解析に置き換わっている。
-- **監査ログ（audit）**: `lib/audit.js`（配信）と `public/audit.js`（ビューア）は存在するが、サーバーに `/api/audit/*` エンドポイントが無く、ビューアは実在しない `#hub-tabs` を参照するため**未接続**。
-- **チャットUI（`app.js`）**: 認証後アプリには読み込まれない（無認証ログイン画面専用）。`/api/chat` 等の API 自体は動作する（4.4）。
+- **監査ログの配信・ビューア（`lib/audit.js`・`public/audit.js`）**: 未接続のため削除した。サーバーの監査記録(journald の `audit` 行)は別物で残っている。
+- **チャットUI**: 削除した。`app.js` はログイン画面専用。
 
 ---
 

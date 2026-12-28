@@ -21,20 +21,27 @@ case "$g" in
   flightlog) units=""; timers=""; wd="flightlog"; ctrs="flightlog-app" ;;
   postgres) units=""; timers=""; wd="flightlog"; ctrs="saas-postgres flightlog-app" ;;
   *)
-    # 別のホスト(/etc/secguard.site.json の targets)。2026-11-20 JP1 向け
-    site=/etc/secguard.site.json
-    [ -r "$site" ] || { echo "知らない名前: $g" >&2; exit 2; }
-    read -r units timers wd < <(python3 -I - "$site" "$g" <<'PY'
-import json, sys
-t = json.load(open(sys.argv[1])).get("targets", {}).get(sys.argv[2])
+    # 台帳(ezos-registry の guards)または別のホスト(/etc/secguard.site.json の targets)。2026-11-20 JP1 向け・2026-12-28 台帳
+    read -r units timers wd ctrs < <(python3 -I - "$g" <<'PY'
+import json, re, sys
+name = sys.argv[1]
+t = None
+for path, key in (("/var/lib/ezos-registry/registry.json", "guards"), ("/etc/secguard.site.json", "targets")):
+    try:
+        t = json.load(open(path)).get(key, {}).get(name)
+    except (OSError, ValueError, AttributeError):
+        t = None
+    if t:
+        break
 if not t:
     sys.exit(3)
-f = lambda k: ",".join(t.get(k, [])) or "-"
-print(f("units"), f("timers"), f("watchdog"))
+ok = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.@:-]{0,63}")
+f = lambda k: ",".join(x for x in t.get(k, []) if isinstance(x, str) and ok.fullmatch(x)) or "-"
+print(f("units"), f("timers"), f("watchdog"), f("docker"))
 PY
     ) || { echo "知らない名前: $g" >&2; exit 2; }
-    units="${units//,/ }"; timers="${timers//,/ }"; wd="${wd//,/ }"
-    [ "$units" = - ] && units=""; [ "$timers" = - ] && timers=""; [ "$wd" = - ] && wd="" ;;
+    units="${units//,/ }"; timers="${timers//,/ }"; wd="${wd//,/ }"; ctrs="${ctrs//,/ }"
+    [ "$units" = - ] && units=""; [ "$timers" = - ] && timers=""; [ "$wd" = - ] && wd=""; [ "$ctrs" = - ] && ctrs="" ;;
 esac
 rm -f "$Q/$g"; for n in $wd; do rm -f "$Q/$n"; done
 for u in $units; do systemctl start "$u.service"; done

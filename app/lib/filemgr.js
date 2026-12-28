@@ -67,7 +67,7 @@ export async function childPathNoFollow(dir, name) {
 }
 
 const EDITABLE_EXT = /\.(txt|md|markdown|json|html?|css|js|mjs|cjs|jsx|ts|tsx|xml|yml|yaml|csv|log|sh|bash|zsh|py|rb|go|rs|c|h|cpp|java|php|sql|conf|cfg|ini|env|toml|svg|gitignore)$/i;
-export function isEditableName(name) {
+function isEditableName(name) {
   return EDITABLE_EXT.test(name) || !path.extname(name); // 拡張子なし(READMEやドットファイル)も編集可
 }
 

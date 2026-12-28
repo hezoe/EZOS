@@ -8,24 +8,7 @@
   const btn = document.getElementById('btn-menu');
   if (!btn) return;
 
-  /* ---- WebAuthn ヘルパ(パスキー追加用。app.js と同等) ---- */
-  const b64u2buf = (s) => {
-    const pad = s.replace(/-/g, '+').replace(/_/g, '/').padEnd(Math.ceil(s.length / 4) * 4, '=');
-    return Uint8Array.from(atob(pad), (c) => c.charCodeAt(0)).buffer;
-  };
-  const buf2b64u = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)))
-    .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
-  async function api(path, data) {
-    const opt = data !== undefined
-      ? { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'ezos' }, body: JSON.stringify(data) }
-      : { headers: { 'X-Requested-With': 'ezos' } };
-    const res = await fetch(path, opt);
-    const json = await res.json().catch(() => ({ error: t('common.serverError') }));
-    if (!res.ok) throw new Error(json.error || `HTTP ${res.status}`);
-    return json;
-  }
-  const esc = (s) => String(s ?? '').replace(/[&<>"']/g,
-    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const { api, esc, webauthn } = window.EZ;
 
   /* ---------- ドロップダウンメニュー ---------- */
   let menuEl = null;
@@ -373,19 +356,7 @@
   // R-026: パスキーの追加・削除の前に、いまそこにいる本人であることをパスキーで確かめ直す。
   async function reauth() {
     const { options, challengeId } = await api('/api/reauth-options', {});
-    options.challenge = b64u2buf(options.challenge);
-    (options.allowCredentials || []).forEach((c) => { c.id = b64u2buf(c.id); });
-    const cred = await navigator.credentials.get({ publicKey: options });
-    const authResp = {
-      id: cred.id, rawId: buf2b64u(cred.rawId), type: cred.type,
-      clientExtensionResults: cred.getClientExtensionResults(),
-      response: {
-        clientDataJSON: buf2b64u(cred.response.clientDataJSON),
-        authenticatorData: buf2b64u(cred.response.authenticatorData),
-        signature: buf2b64u(cred.response.signature),
-        userHandle: cred.response.userHandle ? buf2b64u(cred.response.userHandle) : null,
-      },
-    };
+    const authResp = await webauthn.get(options);
     await api('/api/reauth-verify', { authResp, challengeId });
   }
 
@@ -421,19 +392,7 @@
       const label = prompt(t('login.deviceNamePh')) || '';
       await reauth();   // R-026: 追加の前に再認証
       const { options, challengeId } = await api('/api/reg-options', {});
-      options.challenge = b64u2buf(options.challenge);
-      options.user.id = b64u2buf(options.user.id);
-      (options.excludeCredentials || []).forEach((c) => { c.id = b64u2buf(c.id); });
-      const cred = await navigator.credentials.create({ publicKey: options });
-      const attResp = {
-        id: cred.id, rawId: buf2b64u(cred.rawId), type: cred.type,
-        clientExtensionResults: cred.getClientExtensionResults(),
-        response: {
-          clientDataJSON: buf2b64u(cred.response.clientDataJSON),
-          attestationObject: buf2b64u(cred.response.attestationObject),
-          transports: cred.response.getTransports?.() ?? [],
-        },
-      };
+      const attResp = await webauthn.create(options);
       await api('/api/reg-verify', { attResp, challengeId, label });
       alert(t('settings.added'));
       loadPasskeys(listEl);

@@ -248,3 +248,25 @@ ul.rel li.link-item:hover { background: color-mix(in srgb, var(--accent) 12%, va
 .lv-info { --c: var(--info); } .lv-unknown { --c: var(--unknown); }
 .mini .hint { flex-wrap: wrap; max-width: 100%; }
 .mini .hint code { max-width: 100%; }
+
+/* L7 と 🛡(セキュリティ監視)の印(2026-12-28) */
+.marks { display: inline-flex; flex-wrap: wrap; gap: 3px 6px; align-items: center; }
+td.nm .marks { margin-left: 8px; }
+.mk { font-size: 11px; line-height: 16px; padding: 0 6px; border-radius: 8px; border: 1px solid var(--line); color: var(--dim); white-space: nowrap; font-style: normal; }
+.mk.ok, .mk.enforce { color: var(--ok); border-color: color-mix(in srgb, var(--ok) 55%, var(--line)); }
+.mk.ng, .mk.quarantined { color: var(--crit); border-color: var(--crit); background: color-mix(in srgb, var(--crit) 12%, var(--card)); }
+.mk.learning { color: var(--info); border-color: color-mix(in srgb, var(--info) 55%, var(--line)); }
+.mk.none, .mk.unknown { color: var(--dim); border-style: dashed; }
+.mini.guards { grid-column: 1 / -1; }
+.mini.guards li { display: flex; align-items: baseline; flex-wrap: wrap; gap: 2px 8px; }
+.mini.guards li b { min-width: 8em; }
+.mini.guards li small { color: var(--dim); }
+.drawer dl.svc-facts dd.ok, .drawer dl.svc-facts dd.enforce { color: var(--ok); }
+.drawer dl.svc-facts dd.ng, .drawer dl.svc-facts dd.quarantined { color: var(--crit); }
+.drawer dl.svc-facts dd.learning { color: var(--info); }
+
+/* すべて対処 */
+.fixall { margin-left: auto; font: inherit; font-size: 13px; padding: 4px 12px; border-radius: 6px; cursor: pointer;
+  background: color-mix(in srgb, var(--crit) 14%, var(--card)); color: var(--text); border: 1px solid var(--crit); }
+.fixall:hover:not(:disabled) { background: color-mix(in srgb, var(--crit) 28%, var(--card)); }
+.fixall:disabled { opacity: .6; cursor: progress; }

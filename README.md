@@ -44,7 +44,7 @@ Each installation is made of **one Node app + a systemd service + a Caddy site d
 
 ```
 app/
-  server.js        HTTP/WS server, routing, page rendering (UA detection)
+  server.js        entry point, gate order, WS, bind (routes live as tables in routes/; shared parts in lib/http.js, session.js, authnotify.js)
   setup.js         initial setup (generates config.json, issues a setup key; values via env vars)
   lib/store.js     JSON storage, config loading
   lib/term.js      WebSocket <-> pty (tmux) bridge

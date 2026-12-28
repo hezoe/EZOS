@@ -6,7 +6,6 @@
 'use strict';
 
 (() => {
-  console.info('[EZOS] term.js build: tabs(dynamic+, state-dot, pulldown, touch-scroll-fix, vv-pin, keyrow-reorder+wrap, switch-next-to-esc, ctrl-end, actions-stack-when-wrapped, ctrl-keys-no-focus, mobile-no-brand, wrap-hysteresis, git-buttons-submit, send-after-down, shift-tab, sanitize, file-upload, web-links, goto-terminal, file-links-to-editor, local-selection, mic-next-to-switch, prompt-btns-no-kbd, keyrow-no-kbd, mic-to-terminal-when-off, resilient-net, mic-stream-to-terminal, confirm-alarm-pon, idle-alarm+blue-dot, freeform-letter-choices, dynamic-favicon, idle-pop-sound, robust-running+idle-debounce, dot-spinner-fix, scrolled-state-hold, armpop-strict, write-coalesce, cmd-copy)(2026-11-26)'); // 版確認用
   const isMobile = window.EZ.view === 'mobile';
   const t = (k, v) => (window.EZ && window.EZ.t ? window.EZ.t(k, v) : k); // i18n(i18n.jsが提供)
   const ACTIVE_KEY = 'ez_active_sid'; // 閲覧中タブ(このブラウザ限定の表示都合)
@@ -29,86 +28,9 @@
   const dot = document.getElementById('conn-state');
   const reconnectBtn = document.getElementById('btn-reconnect');
 
-  /* ---- 確認待ちアラーム音「にゃーん」。タブが選択確認(confirm)状態になった瞬間に鳴らす ----
-     音声ファイルは使わず Web Audio でその場生成(CSP安全)。ブラウザは最初のユーザー操作まで
-     音を出せないため、初回操作で AudioContext を有効化しておく。 */
-  // 確認待ち/作業終了の通知音。音声ファイルは /assets/sounds/ から取得し Web Audio で再生する。
-  // 確認音は設定(localStorage: ez_confirm_sound)で切替可能。ブラウザは最初のユーザー操作まで
-  // 音を出せないため、初回操作で AudioContext を有効化しておく。
-  const SOUND_URL = {
-    limitbreak: '/assets/sounds/limitbreak.wav',
-    meow: '/assets/sounds/meow.mp3',
-  };
-  let audioCtx = null;
-  const soundBufs = {};        // name -> デコード済みAudioBuffer
-  const soundLoading = {};     // name -> 読込中フラグ
-  function confirmSound() { return localStorage.getItem('ez_confirm_sound') || 'limitbreak'; }
-  function idleSoundOn() { return localStorage.getItem('ez_idle_sound') !== '0'; }
-  function loadSound(ac, name) {
-    if (!ac || !SOUND_URL[name] || soundBufs[name] || soundLoading[name]) return;
-    soundLoading[name] = true;
-    fetch(SOUND_URL[name])
-      .then((r) => r.arrayBuffer())
-      .then((buf) => ac.decodeAudioData(buf, (b) => { soundBufs[name] = b; }, () => { soundLoading[name] = false; }))
-      .catch(() => { soundLoading[name] = false; });
-  }
-  function playBuffer(ac, buf) {
-    const src = ac.createBufferSource();
-    src.buffer = buf;
-    const g = ac.createGain();
-    g.gain.value = 0.45; // 音量控えめ
-    src.connect(g).connect(ac.destination);
-    src.start();
-  }
-  function ensureAudio() {
-    if (!audioCtx) {
-      const AC = window.AudioContext || window.webkitAudioContext;
-      if (!AC) return null;
-      try { audioCtx = new AC(); } catch { return null; }
-    }
-    if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => { /* noop */ });
-    const cs = confirmSound();
-    if (SOUND_URL[cs]) loadSound(audioCtx, cs); // 現在の確認音を先読み(confirm時に即鳴らせる)
-    return audioCtx;
-  }
-  // 最初のユーザー操作で音声を解禁(自動再生ブロック対策)
-  ['pointerdown', 'keydown', 'touchstart'].forEach((ev) =>
-    window.addEventListener(ev, ensureAudio, { once: true, passive: true, capture: true }));
-  // 設定ビュー(menu.js)から確認音を試聴するためのフック
-  window.EZ.previewSound = (name) => {
-    const ac = ensureAudio();
-    if (!ac || !SOUND_URL[name]) return;
-    if (soundBufs[name]) { playBuffer(ac, soundBufs[name]); return; }
-    loadSound(ac, name);
-    setTimeout(() => { if (soundBufs[name]) playBuffer(ac, soundBufs[name]); }, 400);
-  };
-  // 確認待ち(confirm)の通知音: 設定で選ばれた音声を再生(off なら鳴らさない)
-  function playPon() {
-    const ac = ensureAudio();
-    if (!ac || ac.state !== 'running') return; // 未解禁なら鳴らさない
-    const name = confirmSound();
-    if (name === 'off' || !SOUND_URL[name]) return;
-    if (!soundBufs[name]) { loadSound(ac, name); return; } // 未デコードなら今回は見送り(次回に備え先読み)
-    playBuffer(ac, soundBufs[name]);
-  }
-  // 作業終了(idle=次のプロンプト入力可)の通知音: 「ポンッ!」という短い電子音を
-  // その場で合成(WAV不要・CSP安全)。confirm音と明確に区別するため別の音色にする。
-  function playPop() {
-    const ac = ensureAudio();
-    if (!ac || ac.state !== 'running' || !idleSoundOn()) return; // 未解禁/設定OFFなら鳴らさない
-    const t = ac.currentTime;
-    const osc = ac.createOscillator();
-    const g = ac.createGain();
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(660, t);                 // 立ち上がりは高め
-    osc.frequency.exponentialRampToValueAtTime(300, t + 0.09); // 「ポンッ」と下がる
-    g.gain.setValueAtTime(0.0001, t);
-    g.gain.exponentialRampToValueAtTime(0.6, t + 0.008);  // 速いアタック
-    g.gain.exponentialRampToValueAtTime(0.0001, t + 0.55); // 余韻を長めに(ポーンッ)
-    osc.connect(g).connect(ac.destination);
-    osc.start(t);
-    osc.stop(t + 0.6);
-  }
+  // 分離したモジュール(読み込み順は routes/page.js): 通知音・選択コピー・音声入力・ファイルリンク・使用量
+  const { pon: playPon, pop: playPop } = window.EZ.sound;
+  const { openTermSelect, openCmdCopy, setupMic } = window.EZ;
 
   // 各ターミナルに一体化した入力欄・制御キー行の共通定義
   const KEYROW = [
@@ -236,8 +158,7 @@
     selectionBackground: '#2b3a55',
   };
 
-  const escHtml = (s) => String(s ?? '').replace(/[&<>"']/g,
-    (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const { esc: escHtml, copyText } = window.EZ;
 
   /** @type {Array<{sid,title,term,fit,wrap,tabBtn,nameEl,dotEl,ws,connected,closedByUser}>} */
   const tabs = [];
@@ -478,281 +399,8 @@
     }
   };
 
-  // クリップボードへコピー (Clipboard API優先、失敗時は execCommand フォールバック)
-  function copyText(text) {
-    if (!text) return;
-    if (navigator.clipboard?.writeText) {
-      navigator.clipboard.writeText(text).catch(() => fallbackCopy(text));
-    } else {
-      fallbackCopy(text);
-    }
-  }
-  function fallbackCopy(text) {
-    try {
-      const ta = document.createElement('textarea');
-      ta.value = text;
-      ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0;pointer-events:none';
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand('copy');
-      ta.remove();
-    } catch { /* noop */ }
-  }
 
-  /* ---- コンソール内容の選択コピー ----
-     iPhone等では xterm(canvas/DOM描画)を直接タッチしても iOS標準の選択ポップアップが
-     出ない(タッチはスクロールに割り当て済み)。そこで現在の画面テキストを、ネイティブ選択が
-     効く <pre>(user-select:text)に写して長押し選択→コピーできるようにする。ワンタップで
-     全文コピーするボタンも用意する。 */
-  function buildTermText(term) {
-    const buf = term.buffer.active;
-    const lines = [];
-    for (let i = 0; i < buf.length; i += 1) {
-      const line = buf.getLine(i);
-      lines.push(line ? line.translateToString(true) : '');
-    }
-    // 先頭・末尾の空行を落とす(見やすさのため)
-    let start = 0; let end = lines.length;
-    while (start < end && lines[start].trim() === '') start += 1;
-    while (end > start && lines[end - 1].trim() === '') end -= 1;
-    return lines.slice(start, end).join('\n');
-  }
-  function openTermSelect(tab) {
-    const text = buildTermText(tab.term);
-    const wrap = document.createElement('div');
-    wrap.className = 'ez-overlay';
-    const modal = document.createElement('div');
-    modal.className = 'ez-modal wide tw-sel-modal';
-    const head = document.createElement('div');
-    head.className = 'ez-modal-head';
-    const h = document.createElement('h2'); h.textContent = t('term.selectTitle');
-    const copyAll = document.createElement('button');
-    copyAll.className = 'btn'; copyAll.textContent = t('term.copyAll');
-    const x = document.createElement('button');
-    x.className = 'ez-modal-x'; x.textContent = '✕'; x.setAttribute('aria-label', t('common.close'));
-    head.append(h, copyAll, x);
-    const body = document.createElement('div');
-    body.className = 'ez-modal-body';
-    const hint = document.createElement('div');
-    hint.className = 'tw-sel-hint'; hint.textContent = t('term.selectHint');
-    // iOS で長押し選択→コピーが最も確実に効くのは読み取り専用 textarea。value に画面テキストを入れる。
-    const pre = document.createElement('textarea');
-    pre.className = 'tw-selpre'; pre.readOnly = true; pre.value = text;
-    pre.setAttribute('autocapitalize', 'off'); pre.setAttribute('autocorrect', 'off');
-    pre.setAttribute('spellcheck', 'false'); pre.setAttribute('wrap', 'soft');
-    body.append(hint, pre);
-    modal.append(head, body);
-    wrap.appendChild(modal);
-    const close = () => { wrap.remove(); document.removeEventListener('keydown', onEsc); };
-    function onEsc(ev) { if (ev.key === 'Escape') close(); }
-    x.addEventListener('click', close);
-    wrap.addEventListener('mousedown', (e) => { if (e.target === wrap) close(); });
-    document.addEventListener('keydown', onEsc);
-    copyAll.addEventListener('click', () => {
-      copyText(text);
-      copyAll.textContent = t('term.copied');
-      setTimeout(() => { copyAll.textContent = t('term.copyAll'); }, 1500);
-    });
-    document.body.appendChild(wrap);
-    pre.scrollTop = pre.scrollHeight; // 最新(末尾)を表示
-  }
-
-  /* ---- コマンドのコピー( >_ ボタン) ----
-     Claude Code は代替画面の TUI で折返し・字下げを自前描画するため、端末画面からの
-     コピーでは改行・空白が混ざり、PowerShell 等へ貼ると失敗する。そこでサーバー経由で
-     セッション記録(原文)からコードブロックを取り出し、1クリックで原文のままコピーする。 */
-  async function openCmdCopy(tab) {
-    let blocks = [];
-    try {
-      const r = await fetch(`/api/term/codeblocks?sid=${encodeURIComponent(tab.sid)}`);
-      if (r.ok) blocks = (await r.json()).blocks || [];
-    } catch { /* 空のまま下の案内表示に任せる */ }
-    const wrap = document.createElement('div');
-    wrap.className = 'ez-overlay';
-    const modal = document.createElement('div');
-    modal.className = 'ez-modal wide cb-modal';
-    const head = document.createElement('div');
-    head.className = 'ez-modal-head';
-    const h = document.createElement('h2'); h.textContent = t('term.cmdTitle');
-    const x = document.createElement('button');
-    x.className = 'ez-modal-x'; x.textContent = '✕'; x.setAttribute('aria-label', t('common.close'));
-    head.append(h, x);
-    const body = document.createElement('div');
-    body.className = 'ez-modal-body cb-body';
-    if (!blocks.length) {
-      const empty = document.createElement('div');
-      empty.className = 'tw-sel-hint'; empty.textContent = t('term.cmdEmpty');
-      body.appendChild(empty);
-    }
-    for (const blk of blocks) {
-      const item = document.createElement('div'); item.className = 'cb-item';
-      const meta = document.createElement('div'); meta.className = 'cb-meta';
-      if (blk.lang) { const lg = document.createElement('span'); lg.className = 'cb-lang'; lg.textContent = blk.lang; meta.appendChild(lg); }
-      if (blk.ts) {
-        const tm = document.createElement('span'); tm.className = 'cb-time';
-        try { tm.textContent = new Date(blk.ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); } catch { /* noop */ }
-        meta.appendChild(tm);
-      }
-      const sp = document.createElement('span'); sp.className = 'spacer'; meta.appendChild(sp);
-      const cp = document.createElement('button'); cp.className = 'btn cb-copy'; cp.textContent = t('term.cmdCopyBtn');
-      cp.addEventListener('click', () => {
-        copyText(blk.text);
-        cp.textContent = t('term.copied');
-        setTimeout(() => { cp.textContent = t('term.cmdCopyBtn'); }, 1500);
-      });
-      meta.appendChild(cp);
-      const pre = document.createElement('pre'); pre.className = 'cb-pre'; pre.textContent = blk.text;
-      item.append(meta, pre);
-      body.appendChild(item);
-    }
-    modal.append(head, body);
-    wrap.appendChild(modal);
-    const close = () => { wrap.remove(); document.removeEventListener('keydown', onEsc); };
-    function onEsc(ev) { if (ev.key === 'Escape') close(); }
-    x.addEventListener('click', close);
-    wrap.addEventListener('mousedown', (e) => { if (e.target === wrap) close(); });
-    document.addEventListener('keydown', onEsc);
-    document.body.appendChild(wrap);
-  }
-
-  /* ---- 音声入力(Web Speech API)。マイクボタンで開始/停止し、認識結果を入力欄へ ---- */
-  function setupMic(tab, btn) {
-    const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-    if (!SR) { btn.disabled = true; btn.title = t('term.micUnsupported'); btn.classList.add('unsupported'); return; }
-    let rec = null, recording = false, baseValue = '', finalAcc = '', lastInterim = '', sentLen = 0;
-    // OFF時: 確定した音声を差分だけターミナルのカーソルへ挿入する(Gitボタンと同じ
-    // bracketed paste。Enterは送らないのでカーソル位置に文字が入るだけ)。
-    const streamToTerminal = (text) => { if (text) tabSendRaw(tab, '\x1b[200~' + text + '\x1b[201~'); };
-    const startRec = () => {
-      rec = new SR();
-      rec.lang = 'ja-JP';
-      rec.interimResults = true;
-      rec.continuous = true;
-      baseValue = tab.inputEl.value;
-      finalAcc = ''; lastInterim = ''; sentLen = 0;
-      rec.onstart = () => { recording = true; btn.classList.add('rec'); btn.textContent = '⏹'; btn.title = t('term.micStop'); };
-      rec.onresult = (e) => {
-        let interim = '';
-        for (let i = e.resultIndex; i < e.results.length; i += 1) {
-          const r = e.results[i];
-          if (r.isFinal) finalAcc += r[0].transcript; else interim += r[0].transcript;
-        }
-        lastInterim = interim;
-        if (tab.inputOn) {
-          // ON: 入力欄へ反映(確定+未確定)。停止時に送信ボタン等で送出できる。
-          const added = finalAcc + interim;
-          const sep = baseValue && added && !/\s$/.test(baseValue) ? ' ' : '';
-          tab.inputEl.value = baseValue + sep + added;
-        } else {
-          // OFF: 確定した分だけをその都度ターミナルへ流し込む(onendの発火に依存しない)。
-          // 未確定(interim)はまだ送らない(後で変化して二重入力になるため)。
-          if (finalAcc.length > sentLen) {
-            const delta = finalAcc.slice(sentLen);
-            sentLen = finalAcc.length;
-            streamToTerminal(delta);
-          }
-        }
-      };
-      rec.onerror = (e) => {
-        const msg = {
-          'not-allowed': t('term.micNotAllowed'),
-          'service-not-allowed': t('term.micServiceNotAllowed'),
-          'network': t('term.micNetwork'),
-          'audio-capture': t('term.micNoCapture'),
-        }[e.error];
-        if (e.error !== 'no-speech' && e.error !== 'aborted') alert(msg || t('term.micError', { error: e.error }));
-      };
-      rec.onend = () => {
-        recording = false; btn.classList.remove('rec'); btn.textContent = '🎤'; btn.title = t('term.mic');
-        if (!tab.inputOn) {
-          // OFF: 確定分は onresult で逐次ターミナルへ送出済み。停止時に確定化されずに
-          // 残った末尾(interim)だけを一度フラッシュして取りこぼしを防ぐ(保険)。
-          const tail = (finalAcc + lastInterim).slice(sentLen);
-          if (tail) { sentLen += tail.length; streamToTerminal(tail); }
-          return;
-        }
-        baseValue = tab.inputEl.value; // 認識確定分を次回の基準に取り込む
-        if (!isMobile) tab.inputEl.focus(); // スマホ: 入力モード(ソフトキーボード)を呼ばない
-      };
-      try { rec.start(); } catch { /* すでに開始済み */ }
-    };
-    btn.addEventListener('click', async () => {
-      if (recording) { rec.stop(); return; }
-      // 先に標準のマイク許可(getUserMedia)を要求し、権限プロンプト表示とエラー切り分けを行う
-      if (navigator.mediaDevices?.getUserMedia) {
-        try {
-          const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-          stream.getTracks().forEach((t) => t.stop()); // 許可確認のみなので即停止
-        } catch (err) {
-          alert(t('term.micAccessFail', { name: err.name }));
-          return;
-        }
-      }
-      startRec();
-    });
-  }
-
-  /* ---- ターミナル上のファイルパス検出 → クリックでEZeditorに開く ----
-     URLは WebLinksAddon が担当。ここはファイルパス専用のリンクプロバイダ(自前実装)。
-     行のセル情報から桁を計算するので、全角(CJK)混在行でも下線位置がずれない。
-     対象は provideLinks が渡す1バッファ行(折返しの跨ぎは非対応=許容範囲)。 */
-  const HOME = window.EZ.home; // サーバの REAL_ROOT($HOME)
-  // スラッシュを含むパス、または既知の拡張子を持つ素のファイル名にマッチ
-  const FILE_LINK_RE = /[\w.@~+-]*(?:\/[\w.@+~-]+)+\/?|[\w@+-][\w.@+-]*\.(?:js|mjs|cjs|jsx|ts|tsx|json|css|scss|less|html?|xml|svg|vue|md|markdown|te?xt|sh|bash|zsh|py|rb|go|rs|c|h|hpp|cc|cpp|java|kt|swift|ya?ml|toml|ini|cfg|conf|env|php|sql|log|lock)\b/g;
-  const PATH_BOUNDARY = /[:\w@~+.\-/]/; // 直前がこの文字ならパス片ではない(URL断片や語中)
-
-  // 1バッファ行を、文字列と「各文字が始まる0基点の桁」の対応表に変換(全角=2桁を考慮)
-  function rowStringAndCols(line) {
-    const cols = line.length;
-    const cell = line.getCell(0);
-    let str = ''; const colAt = [];
-    for (let c = 0; c < cols; c++) {
-      if (!line.getCell(c, cell)) continue;
-      if (cell.getWidth() === 0) continue;   // 全角の2セル目(幅0)はスキップ
-      const chars = cell.getChars() || ' ';  // 空セルは空白1つ扱い
-      for (let k = 0; k < chars.length; k++) colAt.push(c);
-      str += chars;
-    }
-    colAt.push(cols); // 番兵: 文字列末尾の次の位置 = 行末桁
-    return { str, colAt };
-  }
-  function provideFileLinks(term, tab, bufferLineNumber, callback) {
-    const line = term.buffer.active.getLine(bufferLineNumber - 1);
-    if (!line) { callback(undefined); return; }
-    const { str, colAt } = rowStringAndCols(line);
-    const re = new RegExp(FILE_LINK_RE.source, 'g');
-    const links = []; let m;
-    while ((m = re.exec(str))) {
-      if (m.index > 0 && PATH_BOUNDARY.test(str[m.index - 1])) continue; // 前境界チェック
-      const text = m[0].replace(/[.,:;)\]}'"]+$/, ''); // 末尾の句読点を除去
-      if (!text || text.endsWith('/') || !/[/.]/.test(text)) continue; // 空・dir・目印なしは除外
-      const i = m.index, end = i + text.length;
-      const startX = colAt[i] + 1;                                   // 1基点の開始桁
-      const endX = colAt[end] !== undefined ? colAt[end] : line.length; // 末尾の次の桁
-      links.push({
-        range: { start: { x: startX, y: bufferLineNumber }, end: { x: endX, y: bufferLineNumber } },
-        text, activate: () => openFileFromTerminal(tab, text), hover() {}, leave() {},
-      });
-    }
-    callback(links.length ? links : undefined);
-  }
-  // 検出したパスを絶対パスに解決して EZeditor に開く(相対は端末のcwd基準)
-  async function openFileFromTerminal(tab, raw) {
-    let s = String(raw).trim().replace(/:\d+(?::\d+)?$/, ''); // 末尾の :行:桁 は落とす
-    if (!s) return;
-    let abs;
-    if (s[0] === '/') abs = s;
-    else if (s === '~') abs = HOME;
-    else if (s.startsWith('~/')) abs = HOME + s.slice(1);
-    else {
-      let cwd = null;
-      try { const j = await api('/api/term/cwd?sid=' + encodeURIComponent(tab.sid)); cwd = j && j.cwd; } catch { /* noop */ }
-      if (!cwd) { alert(t('term.noBaseDir', { path: s })); return; }
-      abs = cwd.replace(/\/+$/, '') + '/' + s;
-    }
-    if (window.EZ && typeof window.EZ.openFileInEditor === 'function') window.EZ.openFileInEditor(abs);
-    else alert(t('term.editorUnavailable'));
-  }
+  const provideFileLinks = window.EZ.makeFileLinkProvider(api);
 
   /* ---- タブ(ローカル実体)の生成/破棄。各タブ = 表示 + 制御キー行 + 独立入力欄 ---- */
   function createTab(meta) {
@@ -951,7 +599,7 @@
     };
     // マイク(音声入力): 認識結果は入力欄に限らず直接プロンプトへ入力することもある。
     // スマホでは入力切替スイッチのすぐ右に置き、入力欄OFF(直接入力)でも使えるようにする。
-    const mic = mkIb('🎤', t('term.mic'), 'mic'); setupMic(tab, mic);
+    const mic = mkIb('🎤', t('term.mic'), 'mic'); setupMic(tab, mic, tabSendRaw);
 
     const swLabel = document.createElement('label');
     swLabel.className = 'tw-switch';
@@ -1348,6 +996,26 @@
   window.visualViewport?.addEventListener('scroll', pinViewport);
   pinViewport(); // 初期反映
 
+  /* ---- 端末の選択の依頼(ダッシュボードから) ----
+     /?term=<sid> で開かれたとき、または BroadcastChannel('ezos') の ezos-open-term で、その端末を選ぶ。
+     応答(ezos-term-ack)を返して、本体のタブがあることをダッシュボードに知らせる */
+  let wantSid = null;
+  const SID_RE = /^[\w-]{1,20}$/;
+  const askSelect = (sid) => { if (SID_RE.test(String(sid))) { wantSid = String(sid); poll(); } };
+  try {
+    const q = new URLSearchParams(location.search).get('term');
+    if (q && SID_RE.test(q)) { wantSid = q; history.replaceState(null, '', location.pathname); }
+    if (window.BroadcastChannel) {
+      const bc = new BroadcastChannel('ezos');
+      bc.onmessage = (e) => {
+        const m = e.data;
+        if (!m || m.type !== 'ezos-open-term' || !SID_RE.test(String(m.sid))) return;
+        askSelect(m.sid);
+        bc.postMessage({ type: 'ezos-term-ack', sid: m.sid });
+      };
+    }
+  } catch { /* BroadcastChannel が無い環境では ?term= だけで動く */ }
+
   /* ---- サーバーのタブ一覧とローカル実体を突き合わせる ---- */
   function syncTerminals(list) {
     // 追加 / タイトル更新
@@ -1379,6 +1047,9 @@
       }
       tabsEl.appendChild(btnAddTab); // ＋ボタンを最後尾へ
     }
+    // ダッシュボードの「すべて対処」などから選択を頼まれた端末(まだ一覧に無ければ次の同期で)
+    const wanted = wantSid && tabs.find((t) => t.sid === wantSid);
+    if (wanted) { wantSid = null; setActive(wanted); }
     // アクティブタブの確定
     if (!active || !tabs.includes(active)) {
       const savedSid = localStorage.getItem(ACTIVE_KEY);
@@ -1532,42 +1203,7 @@
   setInterval(() => { if (!document.hidden) poll(); }, 1500);
   document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); });
 
-  /* ---- Claude 使用量ウィジェット (60秒ポーリング) ---- */
-  const usageEl = document.getElementById('usage-widget');
-  function fmtReset(epoch) {
-    if (!epoch) return '?';
-    const d = new Date(epoch * 1000), now = new Date();
-    const hm = d.toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Tokyo' });
-    return d.toDateString() === now.toDateString() ? hm
-      : `${d.getMonth() + 1}/${d.getDate()} ${hm}`;
-  }
-  function usageRow(label, w, now) {
-    if (!w) return '';
-    const reset = (w.resets_at && w.resets_at < now); // 更新時刻を過ぎている
-    const pct = reset ? 0 : Math.min(100, Math.round(w.used_percentage ?? 0));
-    const lv = pct >= 90 ? 'crit' : pct >= 70 ? 'warn' : 'ok';
-    return `<span class="uw-item" title="${t('term.usageTitle', { label, reset: fmtReset(w.resets_at) })}">
-      <span class="uw-label">${label}</span>
-      <span class="uw-bar"><i class="${lv}" style="width:${pct}%"></i></span>
-      <span class="uw-pct">${pct}%</span>
-      <span class="uw-reset">→${fmtReset(w.resets_at)}</span></span>`;
-  }
-  async function pollUsage() {
-    try {
-      const { usage, now } = await api('/api/usage');
-      if (!usage || !usage.rate_limits) { usageEl.hidden = true; return; }
-      const rl = usage.rate_limits;
-      usageEl.innerHTML = usageRow('5h', rl.five_hour, now) + usageRow(t('term.usageWeek'), rl.seven_day, now);
-      usageEl.hidden = !usageEl.innerHTML;
-      const ageMin = Math.floor((now - (usage.collected_at || 0)) / 60);
-      usageEl.classList.toggle('stale', ageMin > 30); // 30分以上更新なし=グレー表示
-      const ago = ageMin < 1 ? t('term.justNow') : t('term.minAgo', { n: ageMin });
-      usageEl.title = t('term.usageUpdated', { ago });
-    } catch { /* 次回リトライ */ }
-  }
-  setInterval(() => { if (!document.hidden) pollUsage(); }, 60000);
-  document.addEventListener('visibilitychange', () => { if (!document.hidden) pollUsage(); });
-  pollUsage();
+  window.EZ.initUsageWidget(api);
 
   poll(); // 初回同期
 })();

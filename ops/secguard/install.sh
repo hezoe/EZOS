@@ -18,15 +18,24 @@ sed -i "s|^Documentation=file:.*|Documentation=file:$SRC/README.md|" /etc/system
 # おとりファイル(ランサム攻撃の早期発見)。規則を読む前に置く
 python3 -I /usr/local/sbin/secguard.py --make-canaries
 
-# auditd: 公開サービスの専用ユーザーと docker の flightlog(1001)/postgres(70)の実行・管理者の設定の書き換え
+# auditd の sg_exec 規則と隔離中は起動しない drop-in は、台帳(ezos-registry)が guards から作る(2026-12-28)。
+# 台帳が入っていないホスト(JP1 など)・初回は下の固定の一覧を使う(安全網)。
+REGISTRY_APPLY=0; [ -x /usr/local/sbin/ezos-registry ] && REGISTRY_APPLY=1
 rules=""
-for who in ogn navlog notam takikawa skyjoy ogncomp 1001 70; do   # R-164: skyjoy/ogncomp を追加(2026-12-22)
-  uid=$(id -u "$who" 2>/dev/null || echo "$who"); [ "$uid" -eq "$uid" ] 2>/dev/null || continue
-  rules+="-a always,exit -F arch=b64 -S execve,execveat -F uid=$uid -k sg_exec"$'\n'
-  rules+="-a always,exit -F arch=b32 -S execve,execveat -F uid=$uid -k sg_exec"$'\n'
-done
+if [ "$REGISTRY_APPLY" -eq 0 ]; then
+  # 公開サービスの専用ユーザーと docker の flightlog(1001)/postgres(70)の実行・管理者の設定の書き換え
+  for who in ogn navlog notam takikawa skyjoy ogncomp 1001 70; do   # R-164: skyjoy/ogncomp を追加(2026-12-22)
+    uid=$(id -u "$who" 2>/dev/null || echo "$who"); [ "$uid" -eq "$uid" ] 2>/dev/null || continue
+    rules+="-a always,exit -F arch=b64 -S execve,execveat -F uid=$uid -k sg_exec"$'\n'
+    rules+="-a always,exit -F arch=b32 -S execve,execveat -F uid=$uid -k sg_exec"$'\n'
+  done
+fi
 awk -v r="$rules" '{ if ($0=="@SG_EXEC_RULES@") printf "%s", r; else print }' "$SRC/50-secguard.rules" > /etc/audit/rules.d/50-secguard.rules
 chmod 0640 /etc/audit/rules.d/50-secguard.rules
+if [ "$REGISTRY_APPLY" -eq 1 ]; then
+  # 上で規則の枠だけ書いた直後に、台帳から uid の行と drop-in を作る(sg_exec の穴を開けないよう augenrules の前に)
+  /usr/local/sbin/ezos-registry apply   # audit 規則(sg_exec の uid)・drop-in・watchdog.sh を作り、secguard に SIGHUP
+fi
 install -m 0640 "$SRC/99-secguard-enable.rules" /etc/audit/rules.d/99-secguard-enable.rules
 sh "$SRC/auditd-secguard.sh"
 augenrules --load >/dev/null
@@ -39,9 +48,11 @@ systemctl restart systemd-journald
 
 # 隔離中は起動しない(ConditionPathExists)。group=隔離の名前
 add_cond() { d="/etc/systemd/system/$1.service.d"; install -d "$d"; sed "s|@GROUP@|$2|" "$SRC/90-secguard.conf" > "$d/90-secguard.conf"; }
-for u in ogn-web ogn-collect ogn-web-drone ogn-web-dropzones ogn-web-amedas ogn-web-wind ogn-notify-receivers; do add_cond "$u" ogn; done
-add_cond navlog navlog; add_cond notam notam; add_cond takikawa-web takikawa
-add_cond skyjoy skyjoy; add_cond ogn-comp ogn-comp   # R-164 (2026-12-22)
+if [ "$REGISTRY_APPLY" -eq 0 ]; then
+  for u in ogn-web ogn-collect ogn-web-drone ogn-web-dropzones ogn-web-amedas ogn-web-wind ogn-notify-receivers; do add_cond "$u" ogn; done
+  add_cond navlog navlog; add_cond notam notam; add_cond takikawa-web takikawa
+  add_cond skyjoy skyjoy; add_cond ogn-comp ogn-comp   # R-164 (2026-12-22)
+fi
 
 install -d -m 0711 /var/lib/secguard; install -d -m 0755 /var/lib/secguard/quarantine
 if [ ! -f /etc/secguard.conf ]; then

@@ -1,6 +1,36 @@
 {
-  "current": "1.2.16",
+  "current": "2.0.0",
   "releases": [
+    {
+      "version": "2.0.0",
+      "date": "2026-12-28",
+      "notes": {
+        "ja": [
+          "NEW 管理対象の台帳(ezos-registry): この VPS の Caddy のサイト・systemd のサービス・Docker のコンテナから管理対象を 5 分ごとに自動で見つけ、ダッシュボード・見張り役(L7 確認と再起動)・secguard に同じ一覧を渡す。手で 3 か所に書く必要が無くなった。別ホスト・外部は ezos-registry add で登録",
+          "NEW 新しく見つかったサービスは secguard が 7 日間学習(止めずに知らせるだけ)してから自動で止める動作に入る。状態を /var/lib/secguard/guards.json に出す",
+          "NEW ダッシュボード: 各サービスに L7(正常 / 異常 / なし+理由)と 🛡(有効 / 学習中・残り日数 / 隔離中 / 対象外+理由)の印、セキュリティの欄に「見張っているサービス」、見つけて 24 時間はお知らせ",
+          "NEW ダッシュボード: 要対応に「すべて対処」ボタン。新しい端末で Claude を起動して対処を命令する(命令文は固定の文例と数値だけから作り、許可の要る作業は実行せず確認を求める)",
+          "FIX ダッシュボード: サービスが 1 つ応答しなくなると判定が例外で止まり、画面の更新が止まり続ける不具合を直した",
+          "CHG コードの整理: server.js を経路の表と分野ごとのファイルに分割(1505→127 行)・term.js から音/コピー/マイク/ファイルリンク/使用量を分離・使われていない旧チャット画面と API・監査表示を削除(動作は変えていない)"
+        ],
+        "en": [
+          "NEW Managed-service registry (ezos-registry): every 5 minutes it discovers what runs on this VPS from Caddy sites, systemd services and Docker containers, and hands the same list to the dashboard, the watchdog (L7 checks and restarts) and secguard. No more writing each service in three places. Other hosts and outside services are added with ezos-registry add",
+          "NEW A newly found service is learned by secguard for 7 days (notify only, never stopped) and then enforced automatically. The state is written to /var/lib/secguard/guards.json",
+          "NEW Dashboard: each service shows an L7 marker (OK / failing / none with the reason) and 🛡 (active / learning with days left / quarantined / not covered with the reason); a “Guarded services” card in Security; a notice for 24 hours after discovery",
+          "NEW Dashboard: a “Fix all” button on Needs attention starts Claude in a new terminal and tells it to fix the items (the instruction is built only from fixed templates and numbers; work that needs permission is not done, Claude asks instead)",
+          "FIX Dashboard: when one service stopped responding, judging raised an exception and the page stopped updating; fixed",
+          "CHG Code cleanup: server.js split into a route table and per-area files (1505→127 lines); sound/copy/mic/file links/usage split out of term.js; the unused old chat page and API and the audit viewer removed (behaviour unchanged)"
+        ],
+        "he": [
+          "חדש: מרשם השירותים המנוהלים (ezos-registry) מאתר כל 5 דקות את מה שרץ ב-VPS מתוך אתרי Caddy, שירותי systemd ומכולות Docker, ומעביר את אותה רשימה ללוח המחוונים, לשומר (בדיקות L7 והפעלה מחדש) ול-secguard. אין עוד צורך לרשום כל שירות בשלושה מקומות. מארחים אחרים ושירותים חיצוניים נרשמים עם ezos-registry add",
+          "חדש: שירות שנמצא לאחרונה נלמד על ידי secguard במשך 7 ימים (רק הודעה, ללא עצירה) ואז עובר לאכיפה אוטומטית. המצב נכתב ל-/var/lib/secguard/guards.json",
+          "חדש: בלוח המחוונים לכל שירות סימון L7 (תקין / תקלה / אין עם הסיבה) ו-🛡 (פעיל / בלמידה עם הימים שנותרו / בהסגר / לא מכוסה עם הסיבה); כרטיס „שירותים תחת שמירה” באבטחה; הודעה במשך 24 שעות אחרי הגילוי",
+          "חדש: כפתור „טפל בהכול” בדורש טיפול מפעיל את Claude במסוף חדש ומורה לו לטפל בפריטים (ההוראה נבנית רק מתבניות קבועות וממספרים; עבודה שדורשת אישור אינה מבוצעת, Claude שואל)",
+          "תיקון: כששירות אחד הפסיק להגיב, השיפוט זרק חריגה והעמוד הפסיק להתעדכן; תוקן",
+          "שינוי: סידור קוד — server.js פוצל לטבלת נתיבים וקבצים לפי תחום (1505→127 שורות); צליל/העתקה/מיקרופון/קישורי קבצים/שימוש הופרדו מ-term.js; דף הצ׳אט הישן, ה-API שלו ומציג הביקורת שלא היו בשימוש הוסרו (ללא שינוי בהתנהגות)"
+        ]
+      }
+    },
     {
       "version": "1.2.16",
       "date": "2026-12-26",

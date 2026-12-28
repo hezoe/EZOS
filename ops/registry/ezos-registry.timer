@@ -1,0 +1,10 @@
+[Unit]
+Description=EZOS 台帳の scan を 5 分ごと(起動直後にも)
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=5min
+AccuracySec=15s
+
+[Install]
+WantedBy=timers.target

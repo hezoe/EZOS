@@ -35,7 +35,8 @@ sudo の記録に含まれるコマンドの文字(例 `iptables -S SECGUARD-EGR
 | 公開サービスのユーザー(ogn/navlog/notam/takikawa/skyjoy/ogncomp)・docker の flightlog(uid 1001)/postgres(70)がシェル・ネット道具・sudo などを実行した(auditd `sg_exec`)。正常な実行は `secguard.py` の `TARGETS` の `exe`(skyjoy は rsync・ssh、ogn-comp は env も) | **隔離**・至急 |
 | 上のうち、docker のコンテナの起動から 120 秒以内の実行(Alpine の起動手順は env・id・sh などを busybox で動かす) | 起動の手順として記録だけ(`exec_container_start`・まとめ通知)。秒数は `CONTAINER_START_GRACE` |
 | 公開サービスのユーザーが sudo を試みた | **隔離**・至急 |
-| 見覚えのない実行・公開サービスの新しい待ち受けポート | 学習期間(設置から 48 時間)は覚えるだけ。その後は**隔離** |
+| 見覚えのない実行・公開サービスの新しい待ち受けポート | 学習期間(設置から 48 時間。台帳から新しく加わったグループは**そのグループだけ 7 日**)は覚えるだけ。その後は**隔離** |
+| 学習期間中のグループが、危険なコマンド(シェル・curl など)を systemd 以外の親で実行・新しい待ち受け | **止めない**。記録と「学習中のため止めていません」の通知(同じグループ・種類は 1 時間に 1 回)。内部へ出る・sudo・おとりへの接触は学習中でも隔離 |
 | コンテナが禁止先へ出ようとした(`SECGUARD-CTR`) | 通知(Caddy を止めると EZOS を含む全サイトが止まるので、自動では止めない) |
 | おとりファイル(下記)への書き込み・改名・削除(拒否された試みも数える)・中身の不一致(5 分ごとに照合) | **ランサム攻撃の疑い**として至急の通知(10 分に 1 回まで、残りはまとめへ)。公開サービスのユーザーなら**隔離** |
 | アカウント・sudoers・SSH の鍵・secguard 自身の書き換え | 至急ではない高優先の通知 |
@@ -94,10 +95,20 @@ sudo ./install.sh     # ipset/auditd・本体・auditd 規則・journald の上�
 `50-secguard.rules` / `99-secguard-enable.rules`(auditd。Debian の既定では監査が無効のままなので `-e 1` で有効にする)・
 `auditd-secguard.sh`・`zz-secguard-journald.conf`・`90-secguard.conf`。
 
-公開サービスを足すときは(R-164・2026-12-22 の教訓。skyjoy・ogn-comp・pvcount が 1 か月近く漏れていた)、次の 4 か所をそろえる:
-`secguard.py` の `TARGETS`(実行してよいものを `exe` に)・`install.sh` の auditd の `for who` と `add_cond`・`secguard-release` の `case`・
-防火壁の正本 `catvpn-hub/hub/catvpn-hub-firewall.sh` の SVC-EGRESS の対象(`catvpn-fw-check` が毎朝照合する)。
-あわせて service-watchdog の `SERVICES`/`CERT_HOSTS`(`/etc/service-watchdog.conf`)にも足す。
+## 守る対象は台帳から(2026-12-28)
+
+守る対象(`TARGETS`)は台帳 `/var/lib/ezos-registry/registry.json` の `guards`(`SECGUARD_REGISTRY` で場所を変えられる)が正本。
+公開サービスを足すときは `ezos-registry` に登録するだけで、auditd の `sg_exec` の uid の行・隔離中は起動しない drop-in・
+service-watchdog の `SERVICES`/`CERT_HOSTS` も `ezos-registry apply` が作る。`secguard.py` の `DEFAULT_TARGETS`・`install.sh` の固定の一覧
+(台帳が入っていないホスト用)は安全網として残す。防火壁の正本 `catvpn-hub/hub/catvpn-hub-firewall.sh` の SVC-EGRESS の対象は別なので、忘れずに足す
+(R-164・2026-12-22 の教訓。skyjoy・ogn-comp・pvcount が 1 か月近く漏れていた)。
+
+- **読み直し**: `SIGHUP`、または台帳の更新(60 秒ごとに確認)。台帳が無い・壊れている・1 件でも不正(uid が整数でない・名前や exe が不正・exe が絶対パスでない)ときは、直前の正しい対象のまま。
+  最初から台帳が無ければ `DEFAULT_TARGETS`(JP1 などは `site.json` の `targets`)で始める。
+- **隔離は読み直しでも保たれる**。台帳から消えたグループも、隔離中なら対象に残し、自動では戻さない(戻すのは `secguard-release <名前>`。台帳のグループも受け付ける)。
+- **学習(グループごと)**: 台帳の `learnUntil`(epoch。0=すぐ有効)の間は、見覚えのない実行を覚え、危険なコマンド・新しい待ち受けは記録と通知だけで止めない。過ぎれば自動で今までどおり(隔離する)。`LEARN_UNTIL`(全体)はそのまま。
+- **状態ファイル** `/var/lib/secguard/guards.json`(0644・秘密なし。ダッシュボードが読む): `{"グループ": {"state": "enforce|learning|quarantined", "learnUntil": epoch, "learnedExe": 件数}}`。
+- テスト: `python3 -m unittest ops/secguard/test_secguard_registry.py`(一時ディレクトリだけを使う)。
 
 **journald と監査(R-166・2026-12-22)**: この Debian の systemd(252.39-1~deb12u2)は journald の `Audit=` の既定が no で、
 journald が起動・再起動するたびにカーネルの監査を止める(install.sh も journald を再起動する)。`zz-secguard-journald.conf` の

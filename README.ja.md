@@ -43,14 +43,13 @@
 
 ```
 app/
-  server.js        HTTP/WSサーバー・ルーティング・ページ描画(UA判定)
+  server.js        入口と門の順番・WS・bind(経路は routes/ の表、共通部品は lib/http.js・session.js・authnotify.js)
   setup.js         初期セットアップ(config.json 生成・セットアップキー発行。環境変数で値指定可)
   lib/store.js     JSONストレージ・config読込
   lib/term.js      WebSocket⇔pty(tmux)ブリッジ
   lib/termstate.js tmuxセッション状態の取得
   lib/hub.js       開発ハブの状態ロジック(UI非依存)
   lib/filemgr.js   EZeditor(ファイル操作)のバックエンド
-  lib/claude.js    claudeヘッドレス実行(旧チャットAPI用、現在UIなし)
   bin/ez-hook.sh   Claude Codeフック→ハートビート(送信先ポートはconfig.jsonから)
   public/          フロントエンド。EZterminal=term.js / EZbrowser=ezbrowser.js /
                    EZeditor=ezeditor.js(+シンタックスハイライタ ezhl.js, ezeditor.css) /
@@ -86,7 +85,6 @@ app/
 - GitHub Issue同期（要PAT。lib/hub.jsの保存系に中継を挟む形で追加可能）
 - パネルの自由レイアウト（ステップ④）
 - 複数ターミナルタブ（tmuxセッション切替、`/ws/term?s=名前` は実装済み）
-- チャットUIの復活（`/api/chat` はサーバーに残存）
 
 ## ライセンス
 

@@ -17,8 +17,10 @@ EZOS(debian で動く)はこのファイルを読んで画面に出すだけ(EZO
   6 時間 証明書の残り日数
 
 設定(どれも無くても動く):
-  /etc/ezos-dashboard.json   画面に出すサービスの名前・絵文字・まとまり・公開 URL・リポジトリ・アクセス記録の名前・つながり(links)など
-  /etc/service-watchdog.conf SERVICES / CERT_HOSTS / BACKUP_* / しきい値(service-watchdog と同じ値を使う)
+  /var/lib/ezos-registry/registry.json  サービスの一覧・証明書の確認先の正(自動発見+登録コマンド・ezos-registry が作る)。
+                             無いときは作り直さず、要対応に registry_missing を 1 件出す
+  /etc/ezos-dashboard.json   配置(まとまり・つながり(links)・土台の名前・セキュリティの対象など)
+  /etc/service-watchdog.conf BACKUP_* / しきい値(service-watchdog と同じ値を使う)
   /etc/remote-host-watch.conf REMOTE_HOSTS(別ホストの名前)
   /etc/ezos-dashboard.json の secTargets・secLedger セキュリティの対象(サーバーとサイト)の一覧と、セキュリティ台帳の場所(保留分の一覧も出す・2026-12-26)
 
@@ -52,6 +54,8 @@ REMOTE_STATE = "/var/lib/remote-host-watch"
 HSWATCH_STATE = "/run/catvpn-hs-watch.json"
 HSWATCH_CONF = "/etc/catvpn-hs-watch.conf"
 SECGUARD_DIR = "/var/lib/secguard"
+REGISTRY = os.environ.get("EZDASH_REGISTRY", "/var/lib/ezos-registry/registry.json")   # サービスの一覧の正(ezos-registry が作る)
+GUARDS_FILE = os.environ.get("EZDASH_GUARDS", os.path.join(SECGUARD_DIR, "guards.json"))   # secguard が書く見張りの状態
 PROBE_UA = "ezos-dashboard-probe/1"
 ONCE = "--once" in sys.argv
 
@@ -138,7 +142,34 @@ def num(v, d):
         return d
 
 
+def load_registry():
+    """/var/lib/ezos-registry/registry.json(無い・壊れているときは None)。"""
+    txt = read(REGISTRY)
+    if not txt:
+        return None
+    try:
+        d = json.loads(txt)
+    except ValueError:
+        log("台帳の書式違い:", REGISTRY)
+        return None
+    return d if isinstance(d, dict) and isinstance(d.get("services"), list) else None
+
+
+def ident(v, n=40):
+    """外から来た名前・id の検査(英数字と _ . - だけ・長さ n まで)。通れば str を、違えば None を返す。"""
+    return v if isinstance(v, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,%d}" % n, v) else None
+
+
+def strs(v, n, width=60):
+    return [str(x)[:width] for x in v][:n] if isinstance(v, list) else []
+
+
 class Conf:
+    """設定(5 分ごとに読み直す)。サービスの一覧と証明書の確認先は台帳から、配置は /etc/ezos-dashboard.json から。"""
+
+    # つながり(依存)の id: サービスの id、または土台の札 @vps・@security・@receivers・@host:<別ホスト名>
+    NODE_ID = re.compile(r"(?:[A-Za-z0-9_.-]{1,40}|@(?:vps|security|receivers|host:[A-Za-z0-9_.-]{1,40}))")
+
     def __init__(self):
         self.load()
 
@@ -151,10 +182,13 @@ class Conf:
         self.wd = parse_shell_conf(read(WATCHDOG_CONF, ""))
         self.remote = parse_shell_conf(read(REMOTE_CONF, ""))
         self.hs = parse_shell_conf(read(HSWATCH_CONF, ""))
-        self.services = self.build_services()
+        self.registry = load_registry()
+        self.services = [s for s in map(registry_service, (self.registry or {}).get("services", [])[:300]) if s]
 
-    # つながり(依存)の id: サービスの id、または土台の札 @vps・@security・@receivers・@host:<別ホスト名>
-    NODE_ID = re.compile(r"(?:[A-Za-z0-9_.-]{1,40}|@(?:vps|security|receivers|host:[A-Za-z0-9_.-]{1,40}))")
+    def cert_hosts(self):
+        """証明書の残り日数を見るホスト名(台帳の certHosts)。"""
+        hosts = (self.registry or {}).get("certHosts")
+        return [h for h in hosts if isinstance(h, str) and re.fullmatch(r"[A-Za-z0-9.-]{1,120}", h)] if isinstance(hosts, list) else []
 
     def links(self):
         """画面に線で描くつながり。{from: 使う側, to: 使われる側, label: 何を}。書式の違うものは捨てる。"""
@@ -173,69 +207,51 @@ class Conf:
     def groups(self):
         out = []
         for g in self.dash.get("groups", [])[:20]:
-            if isinstance(g, dict) and re.fullmatch(r"[A-Za-z0-9_.-]{1,20}", str(g.get("id", ""))):
-                order = [str(x) for x in (g.get("order") or [])[:40] if self.NODE_ID.fullmatch(str(x))]
-                beside = [str(x) for x in (g.get("beside") or [])[:5] if re.fullmatch(r"[A-Za-z0-9_.-]{1,20}", str(x))]
-                out.append({"id": g["id"], "label": str(g.get("label", g["id"]))[:30], "order": order,
+            if isinstance(g, dict) and ident(str(g.get("id", "")), 20):
+                out.append({"id": g["id"], "label": str(g.get("label", g["id"]))[:30],
+                            "order": [str(x) for x in (g.get("order") or [])[:40] if self.NODE_ID.fullmatch(str(x))],
                             "outline": bool(g.get("outline")),   # 別枠(外部システムなど): 枠線で区別して描く
-                            "beside": beside})   # この段を beside の段の右に縦に並べる(狭い画面で全体を俯瞰しやすく)
+                            "beside": [str(x) for x in (g.get("beside") or [])[:5] if ident(str(x), 20)]})   # この段を beside の段の右に縦に並べる
         return out
 
     def node_groups(self):
         """土台の札をまとまり(レーン)に入れる指定 {@receivers: "receiver"}。"""
-        ng = self.dash.get("nodeGroups") or {}
+        ng = self.dash.get("nodeGroups")
         return {k: str(v)[:20] for k, v in ng.items() if isinstance(k, str) and k.startswith("@") and self.NODE_ID.fullmatch(k)} \
             if isinstance(ng, dict) else {}
 
     def host_names(self):
         """土台の札の表示名 {"@vps": "EZOS-VPS1", "jp1": "JP1-VPS"}。キーは "@vps" か別ホスト名。"""
-        hn = self.dash.get("hostNames") or {}
-        return {str(k)[:41]: str(v)[:30] for k, v in hn.items()
-                if isinstance(k, str) and isinstance(v, str) and (k == "@vps" or re.fullmatch(r"[A-Za-z0-9_.-]{1,40}", k))} \
+        hn = self.dash.get("hostNames")
+        return {str(k)[:41]: str(v)[:30] for k, v in hn.items() if isinstance(v, str) and (k == "@vps" or ident(k))} \
             if isinstance(hn, dict) else {}
 
-    def build_services(self):
-        """画面に出すサービス。/etc/ezos-dashboard.json の services が正。無い項目は service-watchdog の SERVICES から補う。"""
-        wd = {}
-        for rec in self.wd.get("SERVICES", []) if isinstance(self.wd.get("SERVICES"), list) else []:
-            f = rec.split("|")
-            if len(f) < 3:
-                continue
-            wd[f[0]] = {"kind": f[1], "target": f[2], "min": int(num(f[3] if len(f) > 3 else 0, 0)),
-                        "max": int(num(f[4] if len(f) > 4 else 0, 0)), "substr": f[5] if len(f) > 5 else ""}
-        out = []
-        seen = set()
-        for s in self.dash.get("services", []):
-            if not isinstance(s, dict) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,40}", str(s.get("id", ""))):
-                continue
-            sid = s["id"]
-            seen.add(sid)
-            w = wd.get(s.get("watchdog", sid))
-            probe = s.get("probe")
-            if not probe and w and w["kind"] == "http":
-                probe = {"url": w["target"], "min": w["min"], "max": w["max"], "substr": w["substr"]}
-            units = s.get("units") or ([w["target"]] if w and w["kind"] == "systemd" else [])
-            # 別ホストのサービス(remote=REMOTE_HOSTS の名前): ユニットは相手の入口の出力(remoteUnits)、
-            # 受け取っているデータの新しさは feed(REMOTE_FEEDS の feed 名)で見る
-            remote = str(s.get("remote", ""))
-            remote = remote if re.fullmatch(r"[A-Za-z0-9_.-]{1,40}", remote) else ""
-            # host: どの土台(VPS)の上で動くか。未指定=このVPS(remote があればそのホスト)・""=どの土台にもつながない(外部クラウド等)
-            host = s.get("host")
-            host = host if isinstance(host, str) and (host in ("", "@vps") or re.fullmatch(r"[A-Za-z0-9_.-]{1,40}", host)) else None
-            out.append({"id": sid, "name": str(s.get("name", sid))[:40], "icon": str(s.get("icon", ""))[:4],
-                        "host": host,
-                        "group": str(s.get("group", "public"))[:20], "url": s.get("url", ""), "desc": str(s.get("desc", ""))[:80],
-                        "watchdog": s.get("watchdog", sid if w else None), "probe": probe, "units": [] if remote else units,
-                        "containers": s.get("containers", []), "logs": s.get("logs", []), "repo": s.get("repo", ""),
-                        "remote": remote, "feed": str(s.get("feed", ""))[:40] if remote else "",
-                        "remoteUnits": [str(u)[:60] for u in (s.get("remoteUnits") or [])][:10] if remote else []})
-        for sid, w in wd.items():
-            if sid in seen:
-                continue
-            out.append({"id": sid, "name": sid, "icon": "", "group": "public", "url": "", "desc": "", "watchdog": sid,
-                        "probe": {"url": w["target"], "min": w["min"], "max": w["max"], "substr": w["substr"]} if w["kind"] == "http" else None,
-                        "units": [w["target"]] if w["kind"] == "systemd" else [], "containers": [], "logs": [sid], "repo": ""})
-        return out
+
+def registry_service(r):
+    """台帳(registry.json)の services の 1 件を画面用の辞書にする。書式の違う項目は None。"""
+    if not isinstance(r, dict) or not ident(r.get("id")):
+        return None
+    remote = ident(r.get("remote")) or ""
+    host = r.get("host")
+    host = host if host in ("", "@vps") or ident(host) else None
+    pr = r.get("probe")
+    probe = {k: pr[k] for k in ("url", "min", "max", "substr", "every", "bust") if k in pr} \
+        if isinstance(pr, dict) and re.match(r"^https?://", str(pr.get("url", ""))) else None
+    l7 = str(r.get("l7") or "")
+    g = r.get("guard") if isinstance(r.get("guard"), dict) else {}
+    group = ident(g.get("group"), 30) or ""
+    return {"id": r["id"], "name": str(r.get("name") or r["id"])[:40], "icon": str(r.get("icon", ""))[:4], "host": host,
+            "group": str(r.get("group") or "public")[:20], "url": str(r.get("url") or ""), "desc": str(r.get("desc", ""))[:80],
+            "watchdog": r.get("watchdog") or None, "probe": probe, "units": [] if remote else strs(r.get("units"), 20),
+            "containers": strs(r.get("containers"), 20), "logs": strs(r.get("logs"), 10), "repo": str(r.get("repo") or ""),
+            "remote": remote, "feed": str(r.get("feed") or "")[:40] if remote else "",
+            "remoteUnits": strs(r.get("remoteUnits"), 10) if remote else [],
+            # L7 の確認が無い理由(no-listener・remote-only など)。形の合わないものは no-probe
+            "l7": {"kind": "http"} if probe else {"kind": "none", "reason": l7 if re.fullmatch(r"[a-z0-9-]{1,30}", l7) and l7 != "http" else "no-probe"},
+            "guardReg": {"group": group, "state": g.get("state") if g.get("state") in ("enforce", "learning", "none") else "none",
+                         "learnUntil": int(num(g.get("learnUntil"), 0)), "reason": str(g.get("reason") or "")[:30]},
+            "certs": [h for h in strs(r.get("certs"), 10, 120) if re.fullmatch(r"[A-Za-z0-9.-]{1,120}", h)],
+            "origin": "discovered" if r.get("origin") == "discovered" else "manual", "firstSeen": int(num(r.get("firstSeen"), 0))}
 
 
 # ── 値の入れ物(前回の値・履歴) ─────────────────────────────────────────────
@@ -249,12 +265,13 @@ class Ring:
             del self.v[0]
 
 
+# 集めた値の置き場(各 collect_* が自分の欄だけを書き、judge/build が読む。重い欄は別の糸が丸ごと差し替える)
 S = {
-    "res": {}, "res_hist": {"cpu": Ring(120), "mem": Ring(120), "rx": Ring(120), "tx": Ring(120)},   # 30 秒ごと×120=1 時間
-    "units": {}, "containers": [], "probes": {}, "access": {}, "security": {}, "commits": [], "others": {},
-    "updates": {}, "certs": [], "watchdog": {}, "ts": {},
+    "res": {}, "res_hist": {"cpu": Ring(120), "mem": Ring(120), "rx": Ring(120)},   # 30 秒ごと×120=1 時間
+    "units": {}, "containers": [], "probes": {}, "security": {}, "commits": [], "others": {},
+    "updates": {}, "certs": [], "watchdog": {}, "ts": {}, "guards": {}, "remote": {},
+    "secprobes": {}, "secledger": None, "secpending": None,
 }
-LOCK = threading.Lock()
 _prev = {"cpu": None, "net": None, "unit_cpu": {}}
 
 
@@ -329,7 +346,7 @@ def collect_resources(conf):
     if due("res_hist", 30):
         h = S["res_hist"]
         h["cpu"].add(r.get("cpu", 0)); h["mem"].add(r["mem"]["usedPct"])
-        h["rx"].add(r.get("net", {}).get("rxBps", 0)); h["tx"].add(r.get("net", {}).get("txBps", 0))
+        h["rx"].add(r.get("net", {}).get("rxBps", 0))
 
 
 # ── 15 秒: ユニット・コンテナ ────────────────────────────────────────────────
@@ -345,8 +362,8 @@ def collect_units(conf):
     names = [n for n in dict.fromkeys(names) if re.fullmatch(r"[A-Za-z0-9@_.:-]{1,80}", n)]
     if not names:
         return
-    out = run(["systemctl", "show", "--no-pager", "-p", "Id,LoadState,ActiveState,SubState,Result,NRestarts,MemoryCurrent,"
-               "CPUUsageNSec,ActiveEnterTimestamp,LastTriggerUSec,NextElapseUSecRealtime"] + names, timeout=10) or ""
+    out = run(["systemctl", "show", "--no-pager", "-p", "Id,LoadState,ActiveState,SubState,NRestarts,MemoryCurrent,"
+               "CPUUsageNSec,ActiveEnterTimestamp,LastTriggerUSec"] + names, timeout=10) or ""
     now = time.time()
     units = {}
     for block in out.strip().split("\n\n"):
@@ -362,11 +379,10 @@ def collect_units(conf):
             cpu_pct = round(max(0, (cpu_ns - pv[0]) / 1e9 / (now - pv[1]) * 100), 1)
         if cpu_ns is not None:
             _prev["unit_cpu"][uid] = (cpu_ns, now)
-        units[uid] = {"active": d.get("ActiveState"), "sub": d.get("SubState"), "result": d.get("Result"),
+        units[uid] = {"active": d.get("ActiveState"), "sub": d.get("SubState"),
                       "restarts": int(d["NRestarts"]) if d.get("NRestarts", "").isdigit() else None,
                       "memMB": int(int(mem) / 1048576) if mem.isdigit() else None, "cpuPct": cpu_pct,
-                      "since": d.get("ActiveEnterTimestamp") or "", "lastTrigger": d.get("LastTriggerUSec") or "",
-                      "next": d.get("NextElapseUSecRealtime") or ""}
+                      "since": d.get("ActiveEnterTimestamp") or "", "lastTrigger": d.get("LastTriggerUSec") or ""}
     S["units"] = units
 
 
@@ -384,8 +400,7 @@ def collect_containers(conf):
         status = d.get("Status", "")
         health = "healthy" if "(healthy)" in status else "unhealthy" if "(unhealthy)" in status else \
             "starting" if "health: starting" in status else ""
-        cs.append({"name": d.get("Names", "")[:60], "state": d.get("State", ""), "status": status[:60], "health": health,
-                   "image": d.get("Image", "").split("@")[0][:60]})
+        cs.append({"name": d.get("Names", "")[:60], "state": d.get("State", ""), "status": status[:60], "health": health})
     S["containers"] = cs
 
 
@@ -668,8 +683,7 @@ def collect_security(conf, events):
         new = d.get("new") or []
         sw[str(name)[:20]] = {"at": d.get("at"), "new": len(new),
                               "newHigh": sum(1 for x in new if str(x.get("level", "")).lower() in ("high", "critical")),
-                              "total": sum(v for v in (d.get("totals") or {}).values() if isinstance(v, int)),
-                              "docker": bool(d.get("docker")), "nodeNew": len(d.get("node_new") or [])}
+                              "total": sum(v for v in (d.get("totals") or {}).values() if isinstance(v, int))}
     sec["secwatch"] = sw
     failed = (run(["systemctl", "--failed", "--plain", "--no-legend", "--no-pager"], timeout=8) or "").splitlines()
     ignore = set(str(conf.wd.get("FAILED_UNITS_IGNORE", "")).split())
@@ -677,50 +691,98 @@ def collect_security(conf, events):
     S["security"] = sec
 
 
+# ── 15 秒: secguard の見張りの状態(2026-12-28) ──────────────────────────────
+# 台帳の guards(グループ → units・watchdog・learnUntil)に、secguard が書く guards.json の状態を重ねる。
+# guards.json: {"groups": {"<グループ>": {"state": "enforce|learning|quarantined|none", "learnUntil": <秒>, "reason": "…"}}}
+# (groups の入れ子が無い平らな形も読む)。無ければ台帳の値から決める。隔離は quarantine/ の名前とも突き合わせる。
+def guard_state(g, runtime, quar_names, now):
+    """グループ 1 つの状態 {state, daysLeft?, reason?}。state: enforce / learning / quarantined / none。"""
+    names = {str(x) for x in (g.get("watchdog") or [])} | {str(u).removesuffix(".service") for u in (g.get("units") or [])}
+    until = int(num(runtime.get("learnUntil", g.get("learnUntil")), 0))
+    st = runtime.get("state") if runtime.get("state") in ("enforce", "learning", "quarantined", "none") else \
+        ("learning" if until > now else "enforce")
+    if names & quar_names:
+        st = "quarantined"
+    if st == "learning" and until <= now:   # 学習の期限が過ぎたら有効
+        st = "enforce"
+    out = {"state": st}
+    if st == "learning":
+        out["daysLeft"] = max(1, -(-int(until - now) // 86400))
+    if runtime.get("reason"):
+        out["reason"] = str(runtime["reason"])[:40]
+    return out
+
+
+def collect_guards(conf):
+    reg = (conf.registry or {}).get("guards")
+    try:
+        gj = json.loads(read(GUARDS_FILE, "") or "{}")
+    except ValueError:
+        gj = {}
+    gj = gj if isinstance(gj, dict) else {}
+    rt = gj.get("groups") if isinstance(gj.get("groups"), dict) else gj
+    quar = {q["name"] for q in S["security"].get("quarantine", [])}
+    now, groups = time.time(), {}
+    for name, g in (reg.items() if isinstance(reg, dict) else []):
+        if isinstance(g, dict) and re.fullmatch(r"[A-Za-z0-9_.-]{1,30}", str(name)):
+            r = rt.get(name) if isinstance(rt.get(name), dict) else {}
+            groups[name] = dict(guard_state(g, r, quar, now), n=len(g.get("units") or []) + len(g.get("docker") or []))
+    S["guards"] = {"groups": groups, "have": bool(reg)}
+
+
 # ── 60 秒: その他 ────────────────────────────────────────────────────────────
-def collect_others(conf):
-    o = {}
-    # 見張り(service-watchdog)の連続失敗の回数
+def read_count(path):
+    """service-watchdog・remote-host-watch が残した連続失敗の回数のファイル(読めなければ None)。"""
+    try:
+        return int((read(path, "0") or "0").strip() or 0)
+    except ValueError:
+        return None
+
+
+def collect_watchdog_fails(conf):
     wd_state = str(conf.wd.get("STATE_DIR") or "/var/lib/service-watchdog")
     fails = {}
     for p in glob.glob(os.path.join(wd_state, "*.fails")):
-        try:
-            fails[os.path.basename(p)[:-6]] = int((read(p, "0") or "0").strip() or 0)
-        except ValueError:
-            pass
+        n = read_count(p)
+        if n is not None:
+            fails[os.path.basename(p)[:-6]] = n
     S["watchdog"] = fails
-    # バックアップ
+
+
+def backups_status(conf):
     bdir, dbs = str(conf.wd.get("BACKUP_DIR") or ""), str(conf.wd.get("BACKUP_DBS") or "").split()
     maxage = num(conf.wd.get("BACKUP_MAX_AGE_SEC"), 93600)
-    backups = []
-    for db in dbs:
-        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,40}", db):
-            continue
+    out = []
+    for db in filter(ident, dbs):
         files = (glob.glob(os.path.join(bdir, f"{db}-*.sql.gz")) + glob.glob(os.path.join(bdir, f"{db}-*.sql.gz.gpg"))) if bdir else []   # 暗号化した控え(.gpg)も(service-watchdog と同じ)
         newest = max((os.path.getmtime(f) for f in files), default=None)
         age = int(time.time() - newest) if newest else None
-        backups.append({"name": db, "ageSec": age, "ok": age is not None and age <= maxage, "maxAgeSec": int(maxage)})
-    o["backups"] = backups
-    # 別ホスト(remote-host-watch の失敗の回数)
-    hosts = []
-    for rec in conf.remote.get("REMOTE_HOSTS", []) if isinstance(conf.remote.get("REMOTE_HOSTS"), list) else []:
+        out.append({"name": db, "ageSec": age, "ok": age is not None and age <= maxage})
+    return out
+
+
+def remote_hosts_status(conf):
+    """別ホスト(remote-host-watch の失敗の回数)。入口の出力 <名前>-status.txt は S["remote"] にも残す。"""
+    recs = conf.remote.get("REMOTE_HOSTS")
+    out = []
+    for rec in recs if isinstance(recs, list) else []:
         name = rec.split("|")[0]
-        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,40}", name):
+        if not ident(name):
             continue
         checks = {}
         for p in glob.glob(os.path.join(REMOTE_STATE, f"{name}-*.count")):
-            k = os.path.basename(p)[len(name) + 1:-6]
-            try:
-                checks[k[:40]] = int((read(p, "0") or "0").strip() or 0)
-            except ValueError:
-                pass
+            n = read_count(p)
+            if n is not None:
+                checks[os.path.basename(p)[len(name) + 1:-6][:40]] = n
         rs = read_remote_status(name)
         if rs:
-            S.setdefault("remote", {})[name] = rs
-        hosts.append({"name": name, "checks": checks, "failing": sorted(k for k, v in checks.items() if v > 0),
-                      "statusAgeSec": int(time.time() - rs["at"]) if rs else None})
-    o["remoteHosts"] = hosts
-    # VPN の受信機(catvpn-hs-watch の状態)
+            S["remote"][name] = rs
+        out.append({"name": name, "checks": checks, "failing": sorted(k for k, v in checks.items() if v > 0)})
+    return out
+
+
+def vpn_receivers_status(conf):
+    """VPN の受信機(catvpn-hs-watch の状態)。"""
     try:
         hs = json.loads(read(HSWATCH_STATE, "{}") or "{}")
         excl = set(str(conf.hs.get("EXCLUDE_HOSTS", "")).split())
@@ -729,24 +791,31 @@ def collect_others(conf):
         for h, v in hs.items():
             if h in excl:
                 continue
-            short = h.split(".")[0][:40]
             if isinstance(v, dict) and v.get("zero_since"):
-                off.append({"name": short, "since": int(v["zero_since"]), "quiet": h in quiet})
+                off.append({"name": h.split(".")[0][:40], "since": int(v["zero_since"]), "quiet": h in quiet})
             else:
                 on += 1
-        o["vpnReceivers"] = {"online": on, "offline": off, "excluded": len(excl & set(hs))}
+        return {"online": on, "offline": off, "excluded": len(excl & set(hs))}
     except ValueError:
-        o["vpnReceivers"] = None
-    # OGN の受信局(ogn-web の API)
+        return None
+
+
+def ogn_receivers_status(url):
+    """OGN の受信局(ogn-web の API)。"""
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": PROBE_UA}), timeout=6) as r:
+            rs = json.loads(r.read(4 * 1024 * 1024)).get("receivers") or []
+        return {"online": sum(1 for x in rs if x.get("online")), "total": len(rs)}
+    except Exception:
+        return None
+
+
+def collect_others(conf):
+    collect_watchdog_fails(conf)
+    o = {"backups": backups_status(conf), "remoteHosts": remote_hosts_status(conf), "vpnReceivers": vpn_receivers_status(conf)}
     url = conf.dash.get("ognReceiversUrl")
-    if url and re.match(r"^http://127\.0\.0\.1:\d+/", str(url)):
-        try:
-            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": PROBE_UA}), timeout=6) as r:
-                d = json.loads(r.read(4 * 1024 * 1024))
-            rs = d.get("receivers") or []
-            o["ognReceivers"] = {"online": sum(1 for x in rs if x.get("online")), "total": len(rs)}
-        except Exception:
-            o["ognReceivers"] = None
+    if url and re.match(r"^http://127\.0\.0\.1:\d+/", str(url)):   # 127.0.0.1 のみ。無ければ欄ごと出さない
+        o["ognReceivers"] = ogn_receivers_status(url)
     S["others"] = o
 
 
@@ -869,7 +938,7 @@ def cert_days(host):
 
 
 def collect_certs(conf):
-    hosts = [h for h in str(conf.wd.get("CERT_HOSTS", "")).split() if re.fullmatch(r"[A-Za-z0-9.-]{1,120}", h)]
+    hosts = conf.cert_hosts()
     with ThreadPoolExecutor(max_workers=6) as ex:
         res = list(ex.map(cert_days, hosts))
     S["certs"] = [{"host": h, "days": d, "err": e} for h, (d, e) in zip(hosts, res)]
@@ -896,7 +965,12 @@ def sec_targets_conf(conf):
 
 
 def collect_sectargets(conf):
-    prev, probes = S.get("secprobes") or {}, {}
+    collect_secprobes(conf)
+    collect_secledger(conf)
+
+
+def collect_secprobes(conf):
+    prev, probes = S["secprobes"], {}
     for t in sec_targets_conf(conf):
         for i, p in enumerate((t.get("probes") or [])[:5]):
             p = {"url": p} if isinstance(p, str) else p
@@ -911,14 +985,17 @@ def collect_sectargets(conf):
             r["label"] = str(p.get("label") or re.sub(r"^https?://", "", str(p["url"])))[:40]
             probes[key] = r
     S["secprobes"] = probes
+
+
+def collect_secledger(conf):
+    """セキュリティ台帳から、対象ごとの対応待ち(secledger)と保留分の一覧(secpending)を作る。読めなければどちらも None。"""
+    S["secledger"] = S["secpending"] = None
     path = conf.dash.get("secLedger")
     if not path:
-        S["secledger"] = S["secpending"] = None
         return
     try:
         d = json.loads(read(str(path), "") or "")
     except ValueError:
-        S["secledger"] = S["secpending"] = None
         return
     closed = set(conf.dash.get("secLedgerClosed") or SEC_LEDGER_CLOSED)
     risks = d.get("risks") if isinstance(d, dict) else None
@@ -950,7 +1027,7 @@ def sec_targets_view(conf):
     claimed = {str(h) for t in targets if isinstance(t.get("certs"), list) for h in t["certs"]}
     sw = S["security"].get("secwatch") or {}
     remotes = {h["name"]: h for h in (S["others"].get("remoteHosts") or [])}
-    probes = S.get("secprobes") or {}
+    probes = S["secprobes"]
     out = []
     for t in targets:
         tid, lv = t["id"], []
@@ -985,7 +1062,7 @@ def sec_targets_view(conf):
             if bad:
                 lv.append("crit" if any(p["fails"] >= 3 for p in bad) else "warn")
         pats = [str(x) for x in (t.get("ledger") or [])[:10] if str(x)]
-        if pats and S.get("secledger") is not None:
+        if pats and S["secledger"] is not None:
             item["ledgerOpen"] = sum(1 for tg in S["secledger"] if any(p in tg for p in pats))
         item["level"] = min(lv, key=lambda l: ORDER[l]) if lv else "ok"
         out.append(item)
@@ -996,179 +1073,229 @@ def sec_targets_view(conf):
 ORDER = {"crit": 0, "warn": 1, "info": 2, "ok": 3, "unknown": 4}
 
 
-def judge(conf, access):
-    issues = []
-    add = lambda level, cat, code, target="", **args: issues.append({"level": level, "cat": cat, "code": code, "target": target, "args": args})
+def service_guard(s, quar):
+    """サービスの 🛡 の状態。台帳の guard の group を guards.json の状態と重ねる。隔離中ならそちらが優先。"""
+    g = s["guardReg"]
+    if s["id"] in quar or (s.get("watchdog") and s["watchdog"] in quar):
+        return {"state": "quarantined", "group": g["group"]}
+    gs = (S["guards"].get("groups") or {}).get(g["group"]) if g["group"] else None
+    if gs:
+        return dict(gs, group=g["group"])
+    if g["state"] == "learning" and g["learnUntil"] > time.time():
+        return {"state": "learning", "group": g["group"], "daysLeft": max(1, -(-int(g["learnUntil"] - time.time()) // 86400))}
+    if g["state"] == "none" or not g["group"]:
+        return {"state": "none", "group": g["group"], "reason": g["reason"] or ("no-guard" if S["guards"].get("have") else "no-registry")}
+    return {"state": "enforce", "group": g["group"]}
+
+
+class Issues(list):
+    """要対応の一覧。1 件は {level, cat, code, target, args}(文言は画面が作る)。"""
+
+    def add(self, level, cat, code, target="", **args):
+        self.append({"level": level, "cat": cat, "code": code, "target": target, "args": args})
+
+
+def http_or_err(p):
+    """応答の番号。応答が無ければ例外の名前(画面の「HTTP …」に入る)。"""
+    return p["code"] if p["code"] is not None else (p["err"] or "-")
+
+
+def judge_resources(conf, issues):
     r = S["res"]
     cpu_h = S["res_hist"]["cpu"].v[-10:]
     if len(cpu_h) >= 6 and sum(cpu_h) / len(cpu_h) >= 90:
-        add("warn", "res", "cpu_high", "cpu", pct=round(sum(cpu_h) / len(cpu_h)))
-    mem_warn = num(conf.wd.get("MEM_AVAIL_WARN_MB"), 300)
-    if r.get("mem") and r["mem"]["availMB"] < mem_warn:
-        add("warn", "res", "mem_low", "mem", availMB=r["mem"]["availMB"])
-    swp = num(conf.wd.get("SWAP_USED_WARN_PCT"), 60)
-    if r.get("swap") and r["swap"]["totalMB"] and r["swap"]["usedPct"] >= swp:
-        add("warn", "res", "swap_high", "swap", pct=r["swap"]["usedPct"])
+        issues.add("warn", "res", "cpu_high", "cpu", pct=round(sum(cpu_h) / len(cpu_h)))
+    if r.get("mem") and r["mem"]["availMB"] < num(conf.wd.get("MEM_AVAIL_WARN_MB"), 300):
+        issues.add("warn", "res", "mem_low", "mem", availMB=r["mem"]["availMB"])
+    if r.get("swap") and r["swap"]["totalMB"] and r["swap"]["usedPct"] >= num(conf.wd.get("SWAP_USED_WARN_PCT"), 60):
+        issues.add("warn", "res", "swap_high", "swap", pct=r["swap"]["usedPct"])
     dw, dc = num(conf.wd.get("DISK_WARN_PCT"), 90), num(conf.wd.get("DISK_CRIT_PCT"), 95)
     for d in r.get("disks", []):
         if d["usedPct"] >= dc:
-            add("crit", "res", "disk_full", d["mount"], pct=d["usedPct"])
+            issues.add("crit", "res", "disk_full", d["mount"], pct=d["usedPct"])
         elif d["usedPct"] >= dw:
-            add("warn", "res", "disk_high", d["mount"], pct=d["usedPct"])
+            issues.add("warn", "res", "disk_high", d["mount"], pct=d["usedPct"])
     if r.get("rebootRequired"):
-        add("info", "res", "reboot_required", "os")
-    # サービス
-    quar = {q["name"]: q for q in S["security"].get("quarantine", [])}
-    svc_out = []
-    containers = {c["name"]: c for c in (S["containers"] or [])}
-    for s in conf.services:
-        st = {"id": s["id"], "name": s["name"], "icon": s["icon"], "group": s["group"], "url": s["url"], "desc": s["desc"],
-              "repo": s["repo"], "logs": s["logs"], "host": s.get("host"),
-              "watched": bool(s.get("watchdog")), "level": "ok", "codes": []}
-        lvl = "ok"
-        if s["id"] in quar or (s.get("watchdog") and s["watchdog"] in quar):
-            q = quar.get(s["id"]) or quar.get(s["watchdog"])
-            add("crit", "svc", "quarantined", s["id"], name=s["name"], qname=q["name"], since=q["since"], reason=q["reason"])
-            lvl = "crit"; st["quarantined"] = q
-        p = S["probes"].get(s["id"])
-        if p:
-            st["probe"] = {k: p[k] for k in ("ok", "code", "ms", "err", "at", "hist")}
-            if not p["ok"] and lvl != "crit":
-                add("crit", "svc", "svc_down", s["id"], name=s["name"], code=p["code"], err=p["err"])
-                lvl = "crit"
-            elif p["ok"] and p["ms"] > 3000 and lvl == "ok":
-                add("warn", "svc", "svc_slow", s["id"], name=s["name"], ms=p["ms"]); lvl = "warn"
-        us = []
-        for u in s["units"]:
-            uid = u if "." in u else u + ".service"
-            ud = S["units"].get(uid)
-            if ud:
-                us.append(dict(ud, id=uid))
-                if ud["active"] != "active" and lvl != "crit":
-                    add("crit", "svc", "unit_down", s["id"], name=s["name"], unit=uid, state=ud["active"]); lvl = "crit"
-        if s.get("remote"):
-            rs = S.get("remote", {}).get(s["remote"])
-            fresh = bool(rs) and time.time() - rs["at"] < 600
-            for u in s.get("remoteUnits", []):
-                state = (rs or {}).get("units", {}).get(u)
-                us.append({"id": u, "active": state or "unknown", "sub": "", "remote": s["remote"], "stale": not fresh,
-                           "memMB": None, "cpuPct": None, "restarts": None, "since": ""})
-                if fresh and state and state != "active" and lvl != "crit":
-                    add("crit", "svc", "unit_down", s["id"], name=s["name"], unit=f"{s['remote']}:{u}", state=state); lvl = "crit"
-            st["remote"] = s["remote"]
-            if s.get("feed"):
-                fd = feed_status(conf, s["remote"], s["feed"], rs)
-                st["feed"] = fd
-                if fd["level"] in ("warn", "crit"):
-                    add(fd["level"], "svc", "feed_stale", s["id"], name=s["name"], ageSec=fd.get("lastRxSec"), hbSec=fd.get("lastHbSec"))
-                    if ORDER[fd["level"]] < ORDER[lvl]:
-                        lvl = fd["level"]
-                elif fd["level"] == "ok" and (fd.get("parseErr24h") or 0) > 0 and lvl == "ok":
-                    add("warn", "svc", "feed_parse_err", s["id"], name=s["name"], n=fd["parseErr24h"]); lvl = "warn"
-        st["units"] = us
-        cs = []
-        for cn in s["containers"]:
-            c = containers.get(cn)
-            if c:
-                cs.append(c)
-                if c["state"] != "running" and lvl != "crit":
-                    add("crit", "svc", "container_down", s["id"], name=s["name"], container=cn, state=c["state"]); lvl = "crit"
-                elif c["health"] == "unhealthy" and lvl == "ok":
-                    add("warn", "svc", "container_unhealthy", s["id"], name=s["name"], container=cn); lvl = "warn"
-        st["containers"] = cs
-        wf = S["watchdog"].get(s.get("watchdog") or "", 0)
-        st["watchdogFails"] = wf
-        if wf and lvl == "ok":
-            add("warn", "svc", "watchdog_failing", s["id"], name=s["name"], fails=wf); lvl = "warn"
-        acc = {}
-        for lg in s["logs"] or []:
-            a = access.get(lg)
-            if a:
-                if not acc:
-                    acc = json.loads(json.dumps(a))
-                else:
-                    for k in ("total24h", "err5xx24h", "err4xx24h", "err5xx10m", "visitors24h"):
-                        acc[k] += a[k]
-                    acc["perMin"] = [x + y for x, y in zip(acc["perMin"], a["perMin"])]
-                    acc["perHour"] = [x + y for x, y in zip(acc["perHour"], a["perHour"])]
-        if acc:
-            st["access"] = acc
-            if acc["err5xx10m"] >= 20 and lvl == "ok":
-                add("warn", "svc", "err5xx_burst", s["id"], name=s["name"], n=acc["err5xx10m"]); lvl = "warn"
-        st["level"] = lvl
-        svc_out.append(st)
-    # 見張り役
-    watchers = []
+        issues.add("info", "res", "reboot_required", "os")
+
+
+def merge_access(parts):
+    """同じサービスの複数のアクセス記録(logs)を足し合わせる。無ければ {}。"""
+    acc = {}
+    for a in parts:
+        if not acc:
+            acc = json.loads(json.dumps(a))
+            continue
+        for k in ("total24h", "err5xx24h", "err4xx24h", "err5xx10m", "visitors24h"):
+            acc[k] += a[k]
+        for k in ("perMin", "perHour"):
+            acc[k] = [x + y for x, y in zip(acc[k], a[k])]
+    return acc
+
+
+def judge_service(conf, s, access, issues, quar, containers):
+    """サービス 1 件の画面用の値 st を作り、問題を issues に足す。st["level"] は一番重い問題の段階。"""
+    now = time.time()
+    st = {"id": s["id"], "name": s["name"], "icon": s["icon"], "group": s["group"], "url": s["url"], "desc": s["desc"],
+          "repo": s["repo"], "logs": s["logs"], "host": s.get("host"),
+          "watched": bool(s.get("watchdog")), "level": "ok",
+          "l7": s["l7"], "certs": [c for c in S["certs"] if c["host"] in s["certs"]], "origin": s["origin"],
+          "firstSeen": s["firstSeen"], "guard": service_guard(s, quar)}
+    lvl = "ok"
+
+    def flag(level, code, always=False, **args):
+        """問題を 1 件足して、サービスの段階を重い方に寄せる。同じ段階以上の問題が既にあるときは足さない
+        (異常=既に異常なら足さない・注意=異常でも注意でも既にあれば足さない。always=True なら足す)。"""
+        nonlocal lvl
+        if not always and (lvl == "crit" if level == "crit" else lvl != "ok"):
+            return
+        issues.add(level, "svc", code, s["id"], name=s["name"], **args)
+        lvl = min(lvl, level, key=ORDER.get)
+
+    if s["origin"] == "discovered" and s["firstSeen"] and now - s["firstSeen"] < 86400:
+        issues.add("info", "svc", "svc_discovered", s["id"], name=s["name"], since=s["firstSeen"])
+    q = quar.get(s["id"]) or quar.get(s.get("watchdog"))
+    if q:
+        flag("crit", "quarantined", qname=q["name"], since=q["since"], reason=q["reason"])
+        st["quarantined"] = q
+    p = S["probes"].get(s["id"])
+    if p:
+        st["probe"] = {k: p[k] for k in ("ok", "code", "ms", "err", "at", "hist")}
+        if not p["ok"]:
+            flag("crit", "svc_down", http=http_or_err(p))
+        elif p["ms"] > 3000:
+            flag("warn", "svc_slow", ms=p["ms"])
+    st["units"] = us = []
+    for u in s["units"]:
+        uid = u if "." in u else u + ".service"
+        ud = S["units"].get(uid)
+        if ud:
+            us.append(dict(ud, id=uid))
+            if ud["active"] != "active":
+                flag("crit", "unit_down", unit=uid, state=ud["active"])
+    if s.get("remote"):
+        rs = S["remote"].get(s["remote"])
+        fresh = bool(rs) and now - rs["at"] < 600
+        for u in s.get("remoteUnits", []):
+            state = (rs or {}).get("units", {}).get(u)
+            us.append({"id": u, "active": state or "unknown", "sub": "", "remote": s["remote"], "stale": not fresh,
+                       "memMB": None, "cpuPct": None, "restarts": None, "since": ""})
+            if fresh and state and state != "active":
+                flag("crit", "unit_down", unit=f"{s['remote']}:{u}", state=state)
+        st["remote"] = s["remote"]
+        if s.get("feed"):
+            fd = st["feed"] = feed_status(conf, s["remote"], s["feed"], rs)
+            if fd["level"] in ("warn", "crit"):
+                flag(fd["level"], "feed_stale", always=True, ageSec=fd.get("lastRxSec"), hbSec=fd.get("lastHbSec"))
+            elif fd["level"] == "ok" and (fd.get("parseErr24h") or 0) > 0:
+                flag("warn", "feed_parse_err", n=fd["parseErr24h"])
+    st["containers"] = cs = []
+    for cn in s["containers"]:
+        c = containers.get(cn)
+        if c:
+            cs.append(c)
+            if c["state"] != "running":
+                flag("crit", "container_down", container=cn, state=c["state"])
+            elif c["health"] == "unhealthy":
+                flag("warn", "container_unhealthy", container=cn)
+    st["watchdogFails"] = wf = S["watchdog"].get(s.get("watchdog") or "", 0)
+    if wf:
+        flag("warn", "watchdog_failing", fails=wf)
+    acc = merge_access([access[lg] for lg in s["logs"] or [] if access.get(lg)])
+    if acc:
+        st["access"] = acc
+        if acc["err5xx10m"] >= 20:
+            flag("warn", "err5xx_burst", n=acc["err5xx10m"])
+    st["level"] = lvl
+    return st
+
+
+def judge_security(conf, issues, watchers):
+    """見張り役・セキュリティ(失敗したユニット・証明書・脆弱性・別ホストの遮断・サイトの応答・OS の更新)。"""
     for u in watcher_units(conf):
         ud = S["units"].get(u)
         if not ud:
             continue
         watchers.append(dict(ud, id=u))
         if u.endswith(".service") and ud["active"] != "active":
-            add("crit", "sec", "watcher_down", u, unit=u, state=ud["active"])
+            issues.add("crit", "sec", "watcher_down", u, unit=u, state=ud["active"])
         if u.endswith(".timer") and ud["active"] != "active":
-            add("warn", "sec", "timer_stopped", u, unit=u)
+            issues.add("warn", "sec", "timer_stopped", u, unit=u)
     # コンテナ(サービスに付いていないもの)
     used = {c for s in conf.services for c in s["containers"]}
     for c in S["containers"] or []:
         if c["name"] not in used and c["state"] != "running":
-            add("warn", "svc", "container_down", c["name"], name=c["name"], container=c["name"], state=c["state"])
-    # セキュリティ
+            issues.add("warn", "svc", "container_down", c["name"], name=c["name"], container=c["name"], state=c["state"])
     sec = S["security"]
     for u in sec.get("failedUnits", []):
-        add("warn", "sec", "unit_failed", u, unit=u)
+        issues.add("warn", "sec", "unit_failed", u, unit=u)
     cw = num(conf.wd.get("CERT_WARN_DAYS"), 20)
     for c in S["certs"]:
         if c["days"] is None:
-            add("warn", "sec", "cert_unknown", c["host"], host=c["host"], err=c["err"])
+            issues.add("warn", "sec", "cert_unknown", c["host"], host=c["host"], err=c["err"])
         elif c["days"] < 7:
-            add("crit", "sec", "cert_expiring", c["host"], host=c["host"], days=c["days"])
+            issues.add("crit", "sec", "cert_expiring", c["host"], host=c["host"], days=c["days"])
         elif c["days"] < cw:
-            add("warn", "sec", "cert_expiring", c["host"], host=c["host"], days=c["days"])
+            issues.add("warn", "sec", "cert_expiring", c["host"], host=c["host"], days=c["days"])
     for name, w in (sec.get("secwatch") or {}).items():
         if w.get("newHigh"):
-            add("warn", "sec", "vuln_new_high", name, host=name, n=w["newHigh"])
+            issues.add("warn", "sec", "vuln_new_high", name, host=name, n=w["newHigh"])
     # 別ホストの Web 攻撃遮断(入口の secg 行: 遮断中の数)
-    for host, rs in (S.get("remote") or {}).items():
+    for host, rs in S["remote"].items():
         sg = rs.get("secg")
         if sg and sg.get("blockedNow"):
-            add("info", "sec", "remote_web_block", host, host=host, n=sg["blockedNow"])
+            issues.add("info", "sec", "remote_web_block", host, host=host, n=sg["blockedNow"])
     # セキュリティの対象のサイト(続けて 3 回=15 分以上失敗したら異常)
     labels = {t["id"]: str(t.get("label") or t["id"])[:30] for t in sec_targets_conf(conf)}
-    for k, p in (S.get("secprobes") or {}).items():
+    for k, p in S["secprobes"].items():
         if not p["ok"]:
             tid = k.split("#")[0]
-            # add() の 3 番目の引数が code(問題の種類)なので、HTTP の応答番号は http という名前で渡す
-            add("crit" if p["fails"] >= 3 else "warn", "sec", "site_down", k, name=labels.get(tid, tid), url=p["url"],
-                http=p["code"] if p["code"] is not None else (p["err"] or "-"))
-    upd = S["updates"]
-    if upd.get("pending"):
-        add("info", "sec", "updates_pending", "apt", n=upd["pending"])
-    # その他
+            issues.add("crit" if p["fails"] >= 3 else "warn", "sec", "site_down", k, name=labels.get(tid, tid), url=p["url"], http=http_or_err(p))
+    if S["updates"].get("pending"):
+        issues.add("info", "sec", "updates_pending", "apt", n=S["updates"]["pending"])
+
+
+def judge_others(issues):
     o = S["others"]
     for b in o.get("backups", []):
         if not b["ok"]:
-            add("warn", "etc", "backup_stale", b["name"], name=b["name"], ageSec=b["ageSec"])
+            issues.add("warn", "etc", "backup_stale", b["name"], name=b["name"], ageSec=b["ageSec"])
     for h in o.get("remoteHosts", []):
         if h["failing"]:
-            add("crit", "etc", "remote_failing", h["name"], host=h["name"], checks=h["failing"])
-    vr = o.get("vpnReceivers")
-    if vr:
-        for x in vr["offline"]:
-            if not x["quiet"]:
-                add("warn", "etc", "receiver_offline", x["name"], name=x["name"], since=x["since"])
-    # コミット(お知らせ)
-    for c in S["commits"]:
+            issues.add("crit", "etc", "remote_failing", h["name"], host=h["name"], checks=h["failing"])
+    for x in (o.get("vpnReceivers") or {}).get("offline", []):
+        if not x["quiet"]:
+            issues.add("warn", "etc", "receiver_offline", x["name"], name=x["name"], since=x["since"])
+    for c in S["commits"]:   # コミット(お知らせ)
         if c["dirty"] or c["ahead"]:
-            add("info", "git", "uncommitted", c["name"], repo=c["name"], dirty=c["dirty"], ahead=c["ahead"])
+            issues.add("info", "git", "uncommitted", c["name"], repo=c["name"], dirty=c["dirty"], ahead=c["ahead"])
+
+
+def judge(conf, access):
+    issues = Issues()
+    if conf.registry is None:   # 台帳が無い・壊れている: サービスの一覧は作り直さず、気づけるように 1 件だけ出す
+        issues.add("crit", "etc", "registry_missing", "registry")
+    judge_resources(conf, issues)
+    quar = {q["name"]: q for q in S["security"].get("quarantine", [])}
+    containers = {c["name"]: c for c in (S["containers"] or [])}
+    services = [judge_service(conf, s, access, issues, quar, containers) for s in conf.services]
+    watchers = []
+    judge_security(conf, issues, watchers)
+    judge_others(issues)
     issues.sort(key=lambda x: (ORDER.get(x["level"], 9), x["cat"], x["target"]))
-    return issues, svc_out, watchers
+    return issues, services, watchers
+
+
+def guard_groups_view():
+    """「見張っているサービス」の欄: グループごとの状態と、そのグループに入っているサービスの id。"""
+    gs = (S["guards"].get("groups") or {})
+    return [dict(v, name=k) for k, v in sorted(gs.items())]
 
 
 def build(conf, access_tail):
     access = access_tail.summary()
     # 別ホストのアクセス(相手の入口が集計したもの)を「<ホスト>:<名前>」で同じ表に並べる。1 時間より古いものは出さない
-    for host, rs in (S.get("remote") or {}).items():
+    for host, rs in S["remote"].items():
         if time.time() - rs["at"] < 3600:
             for site, summ in rs["sites"].items():
                 access[f"{host}:{site}"] = summ
@@ -1180,13 +1307,13 @@ def build(conf, access_tail):
         "v": VERSION, "at": int(time.time()), "host": socket.gethostname(), "title": str(conf.dash.get("title", ""))[:60],
         "level": level, "counts": {k: sum(1 for i in issues if i["level"] == k) for k in ("crit", "warn", "info")},
         "issues": issues[:200],
-        "resources": dict(S["res"], hist={"cpu": h["cpu"].v, "mem": h["mem"].v, "rx": h["rx"].v, "tx": h["tx"].v, "stepSec": 30}),
+        "resources": dict(S["res"], hist={k: v.v for k, v in h.items()}),
         "groups": conf.groups(), "nodeGroups": conf.node_groups(), "links": conf.links(), "hostNames": conf.host_names(),
         "gateway": conf.dash.get("gateway"),
         "services": services, "watchers": watchers,
         "containers": S["containers"],
         "security": dict(S["security"], certs=S["certs"], updates=S["updates"], targets=sec_targets_view(conf),
-                         ledger=S.get("secpending")),
+                         ledger=S["secpending"], guards=guard_groups_view()),
         "commits": sorted(S["commits"], key=lambda c: (-(c["dirty"] + c["ahead"]), c["name"])),
         "access": access, "others": S["others"],
     }
@@ -1241,7 +1368,7 @@ def main():
     events = Events()
     if not ONCE:
         load_state(access_tail)
-    log(f"start: サービス {len(conf.services)} 件・設定 {'あり' if conf.dash else 'なし(見張りの設定から)'}")
+    log(f"start: サービス {len(conf.services)} 件・台帳 {'あり' if conf.registry else 'なし(要対応に registry_missing)'}・配置の設定 {'あり' if conf.dash else 'なし'}")
     steps = [  # (名前, 間隔秒, 関数)
         ("res", 5, lambda: collect_resources(conf)),
         ("units", 15, lambda: collect_units(conf)),
@@ -1249,6 +1376,7 @@ def main():
         ("probes", 30, lambda: collect_probes(conf)),
         ("access", 60, access_tail.poll),
         ("security", 60, lambda: collect_security(conf, events)),
+        ("guards", 15, lambda: collect_guards(conf)),
         ("others", 60, lambda: collect_others(conf)),
         ("commits", 300, lambda: collect_commits(conf)),
         ("updates", 3600, collect_updates),

@@ -51,7 +51,7 @@ app/public/dashboard.js + dashboard.css(ブラウザ)
 |---|---|---|
 | 5 秒 | CPU・メモリ・スワップ・ロード・通信量・ディスク | /proc・statvfs |
 | 15 秒 | systemd のユニット(状態・メモリ・CPU・再起動回数)・docker のコンテナ | systemctl show・docker ps |
-| 30 秒 | サービスの応答(HTTP・転送は追わない。`probe.every` で延ばせる) | service-watchdog の SERVICES または設定の probe |
+| 30 秒 | サービスの応答(HTTP・転送は追わない。`probe.every` で延ばせる) | 台帳の probe |
 | 60 秒 | アクセス(Caddy の JSON 記録を続きから読む)・secguard(隔離・遮断・出来事)・secwatch・見張りの失敗回数・別ホスト(remote-host-watch が残した相手の入口の出力 `<名前>-status.txt` も)・受信機・バックアップ・失敗したユニット | |
 | 5 分 | リポジトリ(未コミット・未 push・最後のコミット) | git(持ち主の debian として・書き込みなし) |
 | 5 分 | セキュリティの対象のサイトの応答・台帳の対応待ちと保留分 | `secTargets[].probes` へ HTTP(転送は追わない・`bust` も使える)・`secLedger` の JSON |
@@ -80,9 +80,17 @@ app/public/dashboard.js + dashboard.css(ブラウザ)
 - git は root では動かさない(リポジトリの設定に仕込んだコマンドが root で走るのを防ぐ)。持ち主が `gitUsers`(既定 debian)のリポジトリだけを、その利用者に切り替えて動かす。公開サービスの利用者で実行すると secguard が隔離するため、その利用者では動かさない。`core.fsmonitor` も切る
 - サービスの応答の確認は転送を追わず、User-Agent `ezos-dashboard-probe/1` で送る(アクセスの集計からは除く)
 
+## サービスの一覧(台帳)と「すべて対処」(2026-12-28)
+
+- サービスの一覧は台帳 `/var/lib/ezos-registry/registry.json`(ezos-registry が自動発見+登録コマンドで作る・環境変数 `EZDASH_REGISTRY` で場所を変えられる)の `services` だけを使う(一覧を持つ場所はここひとつ)。台帳が無い・壊れているときは作り直さず、サービスの札を出さずに要対応へ異常 `registry_missing` を 1 件出す。`/etc/ezos-dashboard.json` は配置(groups・links・hostNames・nodeGroups・secTargets・secLedger など)だけを持つ
+- 証明書の一覧は台帳の `certHosts`
+- 画面に渡す項目: `l7`(`kind`=http/none・none のときは `reason`)・`guard`(`state`=enforce/learning/quarantined/none・`daysLeft`・`reason`・`group`。台帳の guard に secguard の `/var/lib/secguard/guards.json`(`{"groups": {名前: {state, learnUntil, reason}}}`・環境変数 `EZDASH_GUARDS`)の状態を重ねる。隔離は quarantine/ とも突き合わせる)・`certs`・`origin`・`firstSeen`。`security.guards` は「見張っているサービス」の欄
+- 発見から 24 時間は info「新しいサービスを見つけた」(`svc_discovered`)。L7 の確認が無いサービスは詳細に理由を出すだけで、警告は増やさない
+- 要対応の見出しの **「すべて対処」**(異常・注意があるときだけ表示)→ 確認 → `POST /api/dashboard/fixall`。サーバーが今の status.json の問題から、`app/lib/fixprompt.js` の固定の文例と、絞った対象名・数値だけで命令文を作り(reason・err・URL などの自由な文は入れない・git のお知らせは除く)、EZOS の新しい端末(Claude)に入力待ちになってから送る。許可が要る作業(再起動・OS の再起動・コミット・受信機の更新)は実行せず確認を求める文が入る。30 秒に 1 回まで・監査の記録あり。画面は `BroadcastChannel('ezos')` で EZOS 本体のタブにその端末を選ばせ、700 ms 応答が無ければこのタブで `/?term=<sid>` を開く
+
 ## 設定 `/etc/ezos-dashboard.json`(無くても動く)
 
-無いときは `/etc/service-watchdog.conf` の SERVICES をそのまま並べる。書くとサービスの名前・絵文字・まとまり・公開 URL・リポジトリ・アクセス記録の名前などを付けられる。例は `ezos-dashboard.json.example`。
+サービスの名前・絵文字・まとまり・公開 URL・リポジトリ・アクセス記録の名前・probe などは台帳の側に `/etc/ezos-registry.d/<id>.json` で書く(下の `services[]` の項目の意味は台帳の手書きファイルでも同じ)。このファイルの `services` は使わない。例は `ezos-dashboard.json.example`。
 
 | キー | 意味 |
 |---|---|

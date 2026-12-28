@@ -248,6 +248,5 @@
     return { open, openPath, hasOpen: () => tabs.length > 0 };
   }
 
-  console.info('[EZOS] ezeditor.js build: standalone editor, multi-tab(2段: tabs/menu), syntax-highlight, persist-open-tabs(cross-device)(2026-07-05h)');
   window.EZEditor = { create };
 })();

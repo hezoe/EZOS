@@ -2,9 +2,11 @@
 // 送信も tmux send-keys 経由なので、ブラウザの接続有無に依存せず制御できる。
 import fs from 'node:fs';
 import os from 'node:os';
+import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
-import { txa } from './tmux.js';
+import { txa, sanitizeSid, sessionName, SESSION_PREFIX } from './tmux.js';
+import { DATA_DIR } from './store.js';
 import { HOME, HAS_TMUX } from './env.js';
 
 const pexec = promisify(execFile);
@@ -13,10 +15,10 @@ const HOST = (process.env.HOSTNAME || os.hostname() || '').split('.')[0];
 // タブ見出しのサイドチャネル。UserPromptSubmit フック(bin/ez-title.mjs)が毎ターン
 // 「今の作業」を data/titles/<tmuxセッション名>.json に書く。pane_title は初回タスクで
 // 固着し外部上書きも即奪還されるため、こちらを最優先で採用する。
-const TITLES_DIR = new URL('../data/titles/', import.meta.url).pathname;
-function sideLabel(sessionName) {
+const TITLES_DIR = path.join(DATA_DIR, 'titles');
+function sideLabel(name) {
   try {
-    const { label } = JSON.parse(fs.readFileSync(`${TITLES_DIR}${sessionName}.json`, 'utf8'));
+    const { label } = JSON.parse(fs.readFileSync(path.join(TITLES_DIR, `${name}.json`), 'utf8'));
     return cleanTitle(label);
   } catch { return ''; }
 }
@@ -83,9 +85,9 @@ export async function getTitles() {
     const out = {};
     for (const line of stdout.split('\n')) {
       const [name, title, cwd] = line.split('\x1f');
-      if (!name || !name.startsWith('ez_')) continue;
+      if (!name || !name.startsWith(SESSION_PREFIX)) continue;
       // 優先度: フック要約(サイドチャネル) → pane_title → cwd由来のプロジェクト名
-      out[name.slice(3)] = sideLabel(name) || cleanTitle(title) || projectName(cwd || '');
+      out[name.slice(SESSION_PREFIX.length)] = sideLabel(name) || cleanTitle(title) || projectName(cwd || '');
     }
     return out;
   } catch {
@@ -93,15 +95,13 @@ export async function getTitles() {
   }
 }
 
-const sanitizeSid = (s) => String(s || '').replace(/[^\w-]/g, '').slice(0, 20);
-
 /** 指定sidのターミナルの現在ディレクトリ(絶対パス)を返す。取得不可なら null */
 export async function getCwd(sid) {
   if (!HAS_TMUX) return null;
   const name = sanitizeSid(sid);
   if (!name) return null;
   try {
-    const { stdout } = await pexec('tmux', txa(['display-message', '-p', '-t', `ez_${name}`, '#{pane_current_path}']));
+    const { stdout } = await pexec('tmux', txa(['display-message', '-p', '-t', sessionName(name), '#{pane_current_path}']));
     const dir = stdout.trim();
     return dir || null;
   } catch {
@@ -115,11 +115,11 @@ export async function createSession(sid, dir, kind) {
   if (!HAS_TMUX) return;
   const name = sanitizeSid(sid);
   if (!name) return;
-  const args = ['new-session', '-d', '-s', `ez_${name}`, '-x', '220', '-y', '50'];
+  const args = ['new-session', '-d', '-s', sessionName(name), '-x', '220', '-y', '50'];
   if (dir) args.push('-c', dir);
   try { await pexec('tmux', txa(args)); } catch { return; } // 既存/失敗時は素のまま(WS接続時に既定生成)
   if (kind === 'claude') {
-    try { await pexec('tmux', txa(['send-keys', '-t', `ez_${name}`, 'claude', 'Enter'])); } catch { /* noop */ }
+    try { await pexec('tmux', txa(['send-keys', '-t', sessionName(name), 'claude', 'Enter'])); } catch { /* noop */ }
   }
 }
 
@@ -130,15 +130,15 @@ export async function listSids() {
     const { stdout } = await pexec('tmux', txa(['list-sessions', '-F', '#{session_name}']));
     return stdout.split('\n')
       .map((s) => s.trim())
-      .filter((s) => s.startsWith('ez_'))
-      .map((s) => s.slice(3));
+      .filter((s) => s.startsWith(SESSION_PREFIX))
+      .map((s) => s.slice(SESSION_PREFIX.length));
   } catch {
     return [];
   }
 }
 
 async function capturePane(sid) {
-  const { stdout } = await pexec('tmux', txa(['capture-pane', '-p', '-t', `ez_${sanitizeSid(sid)}`]));
+  const { stdout } = await pexec('tmux', txa(['capture-pane', '-p', '-t', sessionName(sanitizeSid(sid))]));
   return stdout;
 }
 
@@ -151,7 +151,7 @@ async function panesInMode() {
     const { stdout } = await pexec('tmux', txa(['list-panes', '-a', '-F', '#{session_name}\t#{pane_in_mode}']));
     for (const line of stdout.split('\n')) {
       const [name, mode] = line.split('\t');
-      if (name && name.startsWith('ez_') && mode === '1') out[name.slice(3)] = true;
+      if (name && name.startsWith(SESSION_PREFIX) && mode === '1') out[name.slice(SESSION_PREFIX.length)] = true;
     }
   } catch { /* tmux未起動等: 全ペイン通常扱い */ }
   return out;
@@ -348,14 +348,40 @@ export async function sendKey(sid, key) {
   // 英字選択肢への回答(freeform): 「A」を打鍵してから Enter で確定
   const am = ANS_RE.exec(String(key));
   if (am) {
-    await pexec('tmux', txa(['send-keys', '-t', `ez_${s}`, '-l', am[1]]));
-    await pexec('tmux', txa(['send-keys', '-t', `ez_${s}`, 'Enter']));
+    await pexec('tmux', txa(['send-keys', '-t', sessionName(s), '-l', am[1]]));
+    await pexec('tmux', txa(['send-keys', '-t', sessionName(s), 'Enter']));
     return;
   }
 
   const spec = KEY_MAP[key];
   if (!spec) throw new Error('不正なキーです');
-  await pexec('tmux', txa(['send-keys', '-t', `ez_${s}`, ...spec]));
+  await pexec('tmux', txa(['send-keys', '-t', sessionName(s), ...spec]));
+}
+
+/** 指定ターミナルへ文字列をそのまま(-l)入力して Enter で確定する。改行は空白にする(1 行として送る)。
+   引数は配列で渡し、シェルは通さない。 */
+export async function sendText(sid, text) {
+  if (!HAS_TMUX) throw new Error('tmux未対応の環境です');
+  const s = sanitizeSid(sid);
+  if (!s) throw new Error('不正なキーです');
+  const line = String(text).replace(/[\r\n]+/g, ' ');
+  await pexec('tmux', txa(['send-keys', '-t', sessionName(s), '-l', '--', line]));
+  await pexec('tmux', txa(['send-keys', '-t', sessionName(s), 'Enter']));
+}
+
+/** 指定ターミナルが入力待ち(idle)で落ち着くまで待つ。stable 回続けて idle を見たら true、時間切れなら false。
+   起動の途中に一瞬 idle に見える画面で送らないよう、1 回の idle では決めない(画面の通知音の判定と同じ考え方) */
+export async function waitIdle(sid, timeoutMs = 60000, pollMs = 1000, stable = 3) {
+  const end = Date.now() + timeoutMs;
+  let streak = 0;
+  while (Date.now() < end) {
+    await new Promise((r) => setTimeout(r, pollMs));
+    try {
+      streak = parsePane(await capturePane(sid)).state === 'idle' ? streak + 1 : 0;
+      if (streak >= stable) return true;
+    } catch { streak = 0; /* セッション作成直後などは次の周回で */ }
+  }
+  return false;
 }
 
 /** 指定ターミナルのtmuxセッションを破棄 (存在しなくてもエラーにしない) */
@@ -363,5 +389,5 @@ export async function killSession(sid) {
   if (!HAS_TMUX) return;
   const s = sanitizeSid(sid);
   if (!s) return;
-  try { await pexec('tmux', txa(['kill-session', '-t', `ez_${s}`])); } catch { /* 既に無い */ }
+  try { await pexec('tmux', txa(['kill-session', '-t', sessionName(s)])); } catch { /* 既に無い */ }
 }

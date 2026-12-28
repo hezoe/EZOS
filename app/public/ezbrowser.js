@@ -14,9 +14,8 @@
   const cycleBtn = document.getElementById('mode-cycle');
   if (!browserEl || !editorEl || !cycleBtn) return;
 
-  console.info('[EZOS] ezbrowser.js build: mode-cycle+explorer, rename, terminal-menu, editor-extracted(2026-07-05e)');
 
-  /* ---------- fetch ヘルパー(term.js とは別IIFEなので自前) ---------- */
+  /* ---------- fetch ヘルパー ---------- */
   async function fapi(path, opts = {}) {
     const o = Object.assign({}, opts);
     o.headers = Object.assign({ 'X-Requested-With': 'ezos' }, opts.headers || {});
@@ -35,7 +34,7 @@
   }
 
   /* ---------- 小物 ---------- */
-  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const { esc, copyText } = window.EZ;
   const join = (dir, name) => (dir.endsWith('/') ? dir + name : dir + '/' + name);
   function fmtSize(n) {
     if (n < 1024) return n + 'B';
@@ -73,19 +72,6 @@
   function thumbHtml(e) {
     const src = '/api/fs/raw?dir=' + encodeURIComponent(state.cwd) + '&name=' + encodeURIComponent(e.name);
     return `<img class="ezb-thumb" src="${esc(src)}" alt="" loading="lazy" decoding="async" draggable="false">`;
-  }
-  // クリップボードへコピー(Clipboard API優先、失敗時は textarea+execCommand フォールバック)
-  function copyText(text) {
-    if (!text) return;
-    if (navigator.clipboard?.writeText) { navigator.clipboard.writeText(text).catch(() => fallbackCopy(text)); }
-    else fallbackCopy(text);
-  }
-  function fallbackCopy(text) {
-    try {
-      const ta = document.createElement('textarea'); ta.value = text;
-      ta.style.cssText = 'position:fixed;top:0;left:0;opacity:0;pointer-events:none';
-      document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove();
-    } catch { /* noop */ }
   }
   let toastEl = null;
   function flash(msg) {

@@ -1,4 +1,5 @@
 {
+  "_note": "配置だけを書く(まとまり・つながり・土台の名前・セキュリティの対象など)。サービスの一覧は台帳(/var/lib/ezos-registry/registry.json)が持つので、ここには書かない",
   "title": "EZOS Dashboard",
   "gateway": {
     "name": "Caddy",
@@ -24,78 +25,6 @@
     {
       "id": "admin",
       "label": "Admin"
-    }
-  ],
-  "services": [
-    {
-      "id": "web",
-      "name": "Web app",
-      "icon": "🌐",
-      "group": "public",
-      "url": "https://app.example.com",
-      "watchdog": "web",
-      "units": [
-        "web-app"
-      ],
-      "logs": [
-        "app"
-      ],
-      "repo": "workspace/web-app"
-    },
-    {
-      "id": "api",
-      "name": "API",
-      "icon": "⚙️",
-      "group": "public",
-      "probe": {
-        "url": "http://127.0.0.1:3000/healthz",
-        "min": 200,
-        "max": 200,
-        "substr": ""
-      },
-      "containers": [
-        "api"
-      ],
-      "logs": [
-        "api"
-      ]
-    },
-    {
-      "id": "ezos",
-      "name": "EZOS",
-      "icon": "🖥️",
-      "group": "admin",
-      "units": [
-        "ezos"
-      ],
-      "logs": [
-        "ezos"
-      ],
-      "repo": "EZOS"
-    },
-    {
-      "id": "db",
-      "name": "PostgreSQL",
-      "icon": "🐘",
-      "group": "data",
-      "containers": [
-        "postgres"
-      ]
-    },
-    {
-      "id": "extsite",
-      "name": "外部のサイト",
-      "icon": "🌐",
-      "group": "public",
-      "host": "",
-      "url": "https://www.example.org/app/",
-      "probe": {
-        "url": "https://www.example.org/app/api/health",
-        "substr": "\"ok\"",
-        "every": 60,
-        "bust": true
-      },
-      "desc": "共有サーバーで動く外部のサービス(どの土台にもつながない)。応答は 60 秒ごと・キャッシュよけ付き"
     }
   ],
   "watchers": [
