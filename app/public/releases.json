@@ -1,6 +1,20 @@
 {
-  "current": "2.0.0",
+  "current": "2.0.1",
   "releases": [
+    {
+      "version": "2.0.1",
+      "date": "2026-12-29",
+      "notes": {
+        "ja": [
+          "NEW secwatch: apt のセキュリティの配布元(Debian の bookworm-security・Ubuntu の noble-security)に入れていない更新が残っていれば知らせる(VPS は手元・JP1 と iland6-www3 は ssh で apt list --upgradable を見る)。脆弱性の一覧(OSV)に載る前の更新も拾える。報告書に件数と表、latest.json に secupd / secupd_new。知らせるだけで自動では入れない",
+          "CHG secwatch: ssh が失敗したときは「0 件」と取り違えずにエラーとして扱い、前回の記録を残す(同じ更新を二重に知らせない)。apt list --upgradable の読み取りを 1 か所にまとめた"
+        ],
+        "en": [
+          "NEW secwatch: reports pending updates from the apt security suites (Debian bookworm-security, Ubuntu noble-security) on the VPS (local) and on JP1 and iland6-www3 (over ssh), so updates published before OSV lists them are caught. The report shows a count and a table; latest.json gains secupd / secupd_new. Notify only, nothing is installed automatically",
+          "CHG secwatch: an ssh failure is treated as an error instead of zero results, keeping the previous record so the same update is not reported twice. One shared parser for apt list --upgradable"
+        ]
+      }
+    },
     {
       "version": "2.0.0",
       "date": "2026-12-28",

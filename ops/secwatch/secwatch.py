@@ -375,18 +375,31 @@ def pip_inventory():
         return []
 
 
-def ubuntu_remote_inventory():
-    """別のホスト(Ubuntu)の dpkg の一覧を ssh で取り、OSV の Ubuntu で照合する部品の一覧にする(ソース名と版)。"""
-    if not UBUNTU_REMOTE:
-        return []
-    host, _, eco = UBUNTU_REMOTE.partition("|")
+def remote_host_ok(host):
+    """UBUNTU_REMOTE の host を検証する(未設定は黙って False・不正は log して False)。"""
+    if not host:
+        return False
     if not re.fullmatch(r"[A-Za-z0-9._-]+", host):
         log(f"ubuntu remote: 不正な host {host!r}")
+        return False
+    return True
+
+
+def ssh_out(host, cmd, timeout=120):
+    r = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", host, cmd],
+                       capture_output=True, text=True, timeout=timeout)
+    if r.returncode != 0:   # つながらない・コマンドの失敗を「0 件」と取り違えない
+        raise RuntimeError(f"ssh rc={r.returncode} {r.stderr.strip()[-200:]}")
+    return r.stdout
+
+
+def ubuntu_remote_inventory():
+    """別のホスト(Ubuntu)の dpkg の一覧を ssh で取り、OSV の Ubuntu で照合する部品の一覧にする(ソース名と版)。"""
+    host, _, eco = UBUNTU_REMOTE.partition("|")
+    if not remote_host_ok(host):
         return []
     try:
-        out = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", host,
-                              "dpkg-query -W -f='${source:Package}\\t${source:Version}\\n'"],
-                             capture_output=True, text=True, timeout=120).stdout
+        out = ssh_out(host, "dpkg-query -W -f='${source:Package}\\t${source:Version}\\n'")
     except Exception as e:
         log(f"ubuntu remote {host}: {e}")
         return []
@@ -462,6 +475,36 @@ RELEASE_NOTES = {
 }
 
 
+def parse_upgradable(text):
+    """`apt list --upgradable` の出力 → [{package, suite, candidate, installed}]。suite は `/` の後ろのカンマ区切りの配布元。"""
+    res = []
+    for line in text.splitlines():
+        m = re.match(r"^([^/\s]+)/(\S+)\s+(\S+)\s+\S+\s+\[upgradable from: ([^\]]+)\]", line)
+        if m:
+            res.append({"package": m.group(1), "suite": m.group(2), "candidate": m.group(3), "installed": m.group(4)})
+    return res
+
+
+def security_updates():
+    """[{package, installed, candidate, suite}] = 入れられる更新のうち、配布元に `-security` を含むもの。
+    UBUNTU_REMOTE があればそのホストで、なければ(CHECK_DEBIAN のとき)手元で `apt list --upgradable` を見る。
+    取れなかったときは None(前回の記録を消さず、次に取れたとき同じ更新を新着と重ねて知らせないため)。"""
+    try:
+        if UBUNTU_REMOTE:
+            host = UBUNTU_REMOTE.partition("|")[0]
+            if not remote_host_ok(host):
+                return None
+            out = ssh_out(host, "apt list --upgradable 2>/dev/null")
+        elif CHECK_DEBIAN:
+            out = subprocess.run(["apt", "list", "--upgradable"], capture_output=True, text=True, timeout=120).stdout
+        else:
+            return []
+    except Exception as e:
+        log(f"security updates: {e}")
+        return None
+    return [u for u in parse_upgradable(out) if any(x.endswith("-security") for x in u["suite"].split(","))]
+
+
 def thirdparty_updates():
     """[{package, installed, candidate, origin}] = 更新できる版がある、Debian 公式以外の配布元の部品。"""
     try:
@@ -470,11 +513,8 @@ def thirdparty_updates():
         log(f"apt list: {e}")
         return []
     res = []
-    for line in out.splitlines():
-        m = re.match(r"^([^/\s]+)/\S+\s+(\S+)\s+\S+\s+\[upgradable from: ([^\]]+)\]", line)
-        if not m:
-            continue
-        pkg, cand, inst = m.groups()
+    for u in parse_upgradable(out):
+        pkg, cand, inst = u["package"], u["candidate"], u["installed"]
         try:
             pol = subprocess.run(["apt-cache", "policy", pkg], capture_output=True, text=True, timeout=30).stdout.splitlines()
         except Exception:
@@ -675,6 +715,17 @@ def main():
     state["thirdparty"] = {x["package"]: x["candidate"] for x in tp}
     log(f"配布元(Debian 公式以外)の新しい版: {len(tp)} 件(新着 {len(tp_new)})")
 
+    # apt のセキュリティの配布元から入れられる更新(知らせるだけ・自動では入れない)。差分の考え方は thirdparty と同じ
+    su = security_updates()
+    su_failed = su is None
+    su = su or []
+    su_first = "secupd" not in state
+    su_seen = state.get("secupd", {})
+    su_new = [] if su_failed else [x for x in su if su_seen.get(x["package"]) != x["candidate"]]
+    if not su_failed:
+        state["secupd"] = {x["package"]: x["candidate"] for x in su}
+    log("apt のセキュリティ更新: 取得できず(前回の記録のまま)" if su_failed else f"apt のセキュリティ更新が残っている: {len(su)} 件(新着 {len(su_new)})")
+
     # 対策(Debian の修正版)
     apt_result = apply_debian_fixes(findings) if CHECK_DEBIAN else None
 
@@ -699,7 +750,8 @@ def main():
              f"- 照合した部品: " + ("Debian(VPS) / " if CHECK_DEBIAN else "") + (f"受信機({runit or '取得不可'}) / " if RECEIVER_UNITS else "") +
              f"OSV {len(queries)} 部品 / Node.js フィード",
              f"- 新しい脆弱性: {len(new)} 件 " + (", ".join(f"{k} {v}" for k, v in sorted(by_level.items())) if new else "なし"),
-             f"- 自動対策: {apt_result or 'なし'}" + (f" / docker: {docker_result}" if docker_result else ""), ""]
+             f"- 自動対策: {apt_result or 'なし'}" + (f" / docker: {docker_result}" if docker_result else ""),
+             f"- 入れていないセキュリティ更新: " + ("取得できず" if su_failed else f"{len(su)} 件"), ""]
     if new:
         lines += ["## 新しい脆弱性", "", "| 区分 | 部品 | 版 | ID | 深刻度 | 修正版 | 内容 |", "|---|---|---|---|---|---|---|"]
         for f in sorted(new, key=lambda x: (x.get("score") or 0), reverse=True)[:200]:
@@ -714,9 +766,16 @@ def main():
         for x in tp:
             lines.append(f"| {x['package']} | {x['installed']} | {x['candidate']} | {x['origin']} | {'○' if x in tp_new else ''} | {RELEASE_NOTES.get(x['package'], '')} |")
         lines += ["", "更新: `sudo apt-get install --only-upgrade <部品>`(docker の部品は docker が再起動し、Caddy・FlightLog・PostgreSQL が数十秒止まる)", ""]
+    if su:
+        lines += ["## セキュリティ更新が残っている(apt の -security の配布元)", "",
+                  "| 部品 | 今の版 | 新しい版 | 配布元 | 新着 |", "|---|---|---|---|---|"]
+        for x in su:
+            lines.append(f"| {x['package']} | {x['installed']} | {x['candidate']} | {x['suite']} | {'○' if x in su_new else ''} |")
+        lines.append("")
     lines += ["## 全体", ""] + [f"- {k}: {v} 件(未修正の低緊急度を含む)" for k, v in sorted(total_by_src.items())]
     open(report_path, "w", encoding="utf-8").write("\n".join(lines) + "\n")
-    json.dump({"at": now_iso, "new": new, "node_new": node_new, "apt": apt_result, "docker": docker_result, "totals": total_by_src, "thirdparty": tp, "thirdparty_new": tp_new},
+    json.dump({"at": now_iso, "new": new, "node_new": node_new, "apt": apt_result, "docker": docker_result, "totals": total_by_src, "thirdparty": tp, "thirdparty_new": tp_new,
+               "secupd": su, "secupd_new": su_new},
               open(os.path.join(REPORT_DIR, "latest.json"), "w", encoding="utf-8"), ensure_ascii=False, indent=1)
     save_state(state)
 
@@ -724,7 +783,7 @@ def main():
     claude_text = claude_investigate(new_high, report_path) if (new_high and not first_run) else None
 
     # 通知
-    if new or node_new or tp_new or (apt_result and not apt_result.startswith("(適用せず)")):
+    if new or node_new or tp_new or su_new or (apt_result and not apt_result.startswith("(適用せず)")):
         top = sorted(new, key=lambda x: (x.get("score") or (9 if lv(x) == 'critical' else 7 if lv(x) == 'high' else 0)), reverse=True)[:6]
         body = [f"新しい脆弱性 {len(new)} 件" + (" (" + ", ".join(f"{k} {v}" for k, v in sorted(by_level.items())) + ")" if new else "")]
         for f in top:
@@ -735,6 +794,10 @@ def main():
             body.append(("配布元の見張りを開始。今の新しい版" if tp_first else "配布元(Docker 等)の新しい版") +
                         f" {len(tp_new)} 件(自動では入れない・夜に更新): " +
                         ", ".join(f"{x['package']} {x['installed']}→{x['candidate']}" for x in tp_new[:6]))
+        if su_new:
+            body.append(f"入れていないセキュリティ更新 {len(su)} 件(新着 {len(su_new)})" + ("(見張りを開始)" if su_first else "") + ": " +
+                        ", ".join(f"{x['package']} {x['installed']}→{x['candidate']}" for x in su_new[:6]) +
+                        (" 無人更新が次の朝に入れる予定" if UBUNTU_REMOTE else ""))
         if apt_result:
             body.append(f"自動対策: {apt_result}")
         if docker_result:
