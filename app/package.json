@@ -1,6 +1,6 @@
 {
   "name": "ezos",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "private": true,
   "type": "module",
   "description": "EZOS - passkey-protected web cockpit (EZterminal / EZbrowser / EZeditor) to run Claude Code from any browser",
@@ -15,6 +15,6 @@
     "@xterm/addon-web-links": "0.13.0-beta.288",
     "@xterm/xterm": "6.1.0-beta.288",
     "node-pty": "^1.0.0",
-    "ws": "^8.18.0"
+    "ws": "^8.23.4"
   }
 }

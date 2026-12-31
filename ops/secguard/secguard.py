@@ -540,6 +540,8 @@ web_404 = collections.defaultdict(collections.deque)
 web_req = collections.defaultdict(collections.deque)
 web_5xx = collections.defaultdict(collections.deque)     # host -> deque[ts]
 web_5xx_last = {}
+web_ok = {}                                               # (ip, host, path) -> 最後に 2xx を返した ts
+WEB_OK_REFETCH_SEC = 120
 
 def _trim(dq, now, win):
     while dq and now - dq[0][0] > win:
@@ -584,7 +586,16 @@ def on_web(d, fname):
         event("web_leak", ip=ip, host=host, uri=uri[:300], status=st, ctype=ctype)
         notify(f"secguard: {host} が探りに中身を返した疑い",
                f"{ip} → {uri[:300]}\n状態 {st} / {ctype}\n確かめてください(中身が漏れていないか)。\n{stamp()}", "high", "warning")
-    if st in (401, 403) and not pts:
+    path = uri.split("?", 1)[0][:300]
+    if 200 <= st < 300:
+        web_ok[(ip, host, path)] = ts
+        if len(web_ok) > 20000:
+            for k in [k for k, t in web_ok.items() if ts - t > WEB_OK_REFETCH_SEC]:
+                del web_ok[k]
+    # 同じ IP が直前に同じ URL を 2xx で取れているなら、その 401/403 は総当たりではなく
+    # ログイン済みの人の PC のソフトがクッキー無しで取り直したもの(2026-12-29 skyjoy の利用者を誤って遮断)
+    refetch = ts - web_ok.get((ip, host, path), float("-inf")) <= WEB_OK_REFETCH_SEC
+    if st in (401, 403) and not pts and not refetch:
         pts, what = 1, "認証の失敗"
     if pts:
         s = web_score[ip]; s.append((ts, pts, what, f"{host}{uri[:80]}")); _trim(s, ts, win)

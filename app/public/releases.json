@@ -1,6 +1,20 @@
 {
-  "current": "2.0.1",
+  "current": "2.0.2",
   "releases": [
+    {
+      "version": "2.0.2",
+      "date": "2027-01-01",
+      "notes": {
+        "ja": [
+          "FIX 部品 ws を 8.23.1→8.23.4 に更新。WebSocket の解析で処理が止まる・メモリを使い切るなどの DoS 4 件(CVE-2026-162250〜162253)を修正。EZOS は接続前にログインと Origin を確かめるので、もともと突けるのはログイン済みの人だけだった(R-193)",
+          "FIX secguard: 同じ IP が 120 秒以内に同じ URL を 2xx で取れているときの 401/403 は「認証の失敗」に数えない。ログイン済みの利用者の PC のソフトがクッキー無しで取り直すだけで 24 時間遮断されていた(2026-12-29 skyjoy)"
+        ],
+        "en": [
+          "FIX Updated the ws package 8.23.1→8.23.4, fixing four DoS issues in WebSocket frame parsing and memory use (CVE-2026-162250 to 162253). EZOS checks login and Origin before accepting a connection, so only signed-in users could reach them (R-193)",
+          "FIX secguard: a 401/403 for a URL that the same IP fetched with a 2xx within 120 seconds no longer counts as an authentication failure. A signed-in user was banned for 24 hours because software on their PC re-fetched files without cookies (2026-12-29, skyjoy)"
+        ]
+      }
+    },
     {
       "version": "2.0.1",
       "date": "2026-12-29",
